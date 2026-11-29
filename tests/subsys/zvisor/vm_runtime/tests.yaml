@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  subsys.zvisor.vm_runtime:
+    tags: zvisor
+    platform_allow:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+    integration_platforms:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+  subsys.zvisor.vm_runtime.sched_scalable:
+    tags: zvisor
+    platform_allow:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+    integration_platforms:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+    extra_configs:
+      - CONFIG_SCHED_SIMPLE=n
+      - CONFIG_SCHED_SCALABLE=y
+      - CONFIG_ZVISOR_VCPU_THREAD_PRIORITY=3
