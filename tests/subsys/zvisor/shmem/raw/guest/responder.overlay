@@ -1,0 +1,18 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/delete-node/ &shared_ram;
+
+/ {
+	aliases {
+		raw-shm = &shared_ram;
+	};
+
+	shared_ram: memory@50100000 {
+		compatible = "mmio-sram";
+		reg = <0x0 0x50100000 0x0 0x00010000>;
+		device_type = "memory";
+	};
+};

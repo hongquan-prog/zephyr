@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+source "Kconfig.zephyr"
+
+config TEST_ZVISOR_RAW_SHM_INITIATOR
+	bool "Run this Guest as the raw shared memory initiator"
+	help
+	  Select the initiator role for the raw shared memory E2E test Guest.

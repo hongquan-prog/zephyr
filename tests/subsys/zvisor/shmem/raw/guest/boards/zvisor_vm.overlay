@@ -1,0 +1,30 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/delete-node/ &uart0;
+/delete-node/ &uartclk;
+
+&{/chosen} {
+	/delete-property/ zephyr,console;
+	/delete-property/ zephyr,shell-uart;
+};
+
+/delete-node/ &{/psci};
+
+&{/cpus/cpu@0} {
+	/delete-property/ enable-method;
+};
+
+/ {
+	aliases {
+		raw-shm = &shared_ram;
+	};
+
+	shared_ram: memory@50000000 {
+		compatible = "mmio-sram";
+		reg = <0x0 0x50000000 0x0 0x00010000>;
+		device_type = "memory";
+	};
+};
