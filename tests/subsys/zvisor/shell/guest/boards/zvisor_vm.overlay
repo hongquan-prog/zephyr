@@ -1,0 +1,12 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/delete-node/ &uart0;
+/delete-node/ &uartclk;
+
+&{/chosen} {
+	/delete-property/ zephyr,console;
+	/delete-property/ zephyr,shell-uart;
+};
