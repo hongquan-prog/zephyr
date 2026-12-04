@@ -12,7 +12,7 @@ import textwrap
 
 import pytest
 
-from devicetree import edtlib
+from devicetree import dtlib, edtlib
 
 # Test suite for edtlib.py.
 #
@@ -2306,3 +2306,25 @@ def verify_phandle_array_prop(node, name, values):
             assert actual.data == data
         else:
             assert actual is None
+
+
+def test_edt_from_preparsed_dt(tmp_path):
+    '''Test EDT(..., dt=...) with a pre-parsed dtlib.DT and #line directives.'''
+    dts = tmp_path / "main.dts"
+    dts.write_text(
+        '/dts-v1/;\n# 1 "included.dtsi"\n/ {\n\tfoo { };\n\tbar { };\n};\n',
+        encoding="utf-8",
+    )
+    dt = dtlib.DT(str(dts))
+    assert dt.filename == "included.dtsi"
+    dt.prune_node(dt.get_node("/bar"))
+    edt = edtlib.EDT(None, [], dt=dt)
+    assert edt.dts_path == str(dts)
+    assert edt.get_node("/foo") is not None
+    with pytest.raises(edtlib.EDTError):
+        edt.get_node("/bar")
+
+    override = str(tmp_path / "override.dts")
+    edt = edtlib.EDT(override, [], dt=dt)
+    assert edt.dts_path == override
+    assert edt.get_node("/foo").path == "/foo"

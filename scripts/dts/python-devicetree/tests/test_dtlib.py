@@ -2785,3 +2785,98 @@ def test_filename_and_lineno():
 	};
 };
 '''[1:-1]
+
+
+def test_prune_node(tmp_path):
+    main = tmp_path / "main.dts"
+    include = tmp_path / "nodes.dtsi"
+    include_dir = tmp_path / "data"
+    include_dir.mkdir()
+    binary = include_dir / "payload.bin"
+    binary.write_bytes(b"abc")
+    include.write_text('/ { data = /incbin/("payload.bin"); };', encoding="utf-8")
+    main.write_text("""
+/dts-v1/;
+/include/ "nodes.dtsi"
+/include/ "nodes.dtsi"
+# 1 "board.dts"
+/ {
+    aliases { a = "/alias-target"; };
+    chosen { stdout-path = "/drop"; };
+    alias-target {};
+    keep: keep {};
+    path_target: path-target {};
+    drop: drop {
+        phandle = <2>;
+        child: child {
+            lbl: prop = <1 mid: 2>;
+        };
+    };
+    user {
+        ref = <&keep 1 2>;
+        path = &path_target;
+    };
+};
+""", encoding="utf-8")
+    dt = dtlib.DT(str(main), include_path=[str(include_dir)])
+    assert dt.filename == "board.dts"
+    assert dt.initial_filename == str(main)
+    assert dt.included_files == [str(include), str(binary)]
+    assert dt.root.props["data"].value == b"abc"
+
+    dt.prune_node(dt.get_node("/drop"))
+    assert not dt.has_node("/drop")
+    assert "drop" not in dt.label2node
+    assert "child" not in dt.label2node
+    assert "lbl" not in dt.label2prop
+    assert "mid" not in dt.label2prop_offset
+    assert 2 not in dt.phandle2node
+    copied = deepcopy(dt)
+    assert copied.get_node("a").path == "/alias-target"
+    assert copied.initial_filename == str(main)
+    assert copied.included_files == dt.included_files
+    assert copied.included_files is not dt.included_files
+
+    with pytest.raises(dtlib.DTError, match="referenced by /user:ref"):
+        dt.prune_node(dt.get_node("/keep"))
+    with pytest.raises(dtlib.DTError, match="referenced by /user:path"):
+        dt.prune_node(dt.get_node("/path-target"))
+    with pytest.raises(dtlib.DTError, match="referenced by /aliases:a"):
+        dt.prune_node(dt.get_node("a"))
+
+    dt.prune_node(dt.get_node("/aliases"))
+    assert dt.alias2node == {}
+    assert not dt.has_node("a")
+    dt.prune_node(dt.get_node("/alias-target"))
+
+    with pytest.raises(dtlib.DTError, match="cannot prune root node"):
+        dt.prune_node(dt.root)
+    with pytest.raises(dtlib.DTError, match="does not belong"):
+        dt.prune_node(copied.get_node("a"))
+    assert copied.has_node("a")
+
+
+def test_included_files_keep_opened_path(tmp_path):
+    real = tmp_path / "real"
+    (real / "sub").mkdir(parents=True)
+    (real / "payload.bin").write_bytes(b"x")
+    link = tmp_path / "link"
+    try:
+        link.symlink_to(real / "sub", target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks are not available")
+    main = tmp_path / "main.dts"
+    main.write_text(
+        '/dts-v1/; / { data = /incbin/("link/../payload.bin"); };', encoding="utf-8"
+    )
+    dt = dtlib.DT(str(main))
+    assert dt.root.props["data"].value == b"x"
+    assert dt.included_files == [os.path.join(str(tmp_path), "link", "..", "payload.bin")]
+
+def test_property_reference_targets():
+    dt = parse(
+        '/dts-v1/; / { refs = <7 &target 7>, "/dev", &{/dev}; target: dev { phandle = <7>; }; };'
+    )
+    target = dt.get_node("/dev")
+    assert dt.root.props["refs"].reference_targets == {4: target, 17: target}
+    assert target.props["phandle"].reference_targets == {}

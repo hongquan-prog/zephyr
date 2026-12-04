@@ -605,6 +605,24 @@ class Property:
                                                          "big")]
                 for i in range(0, len(self.value), 4)]
 
+    @property
+    def reference_targets(self) -> dict[int, Node]:
+        """
+        Maps byte offsets in the value to the target nodes of explicit phandle
+        and path references. Numeric cells and literal strings are omitted
+        even when their values match a phandle or a node path. Path references
+        are looked up from the stored path when the property is read.
+        """
+        targets = {}
+        for offset, kind, _ in self._markers:
+            if kind is _MarkerType.PHANDLE:
+                phandle = int.from_bytes(self.value[offset : offset + 4], "big")
+                targets[offset] = self.node.dt.phandle2node[phandle]
+            elif kind is _MarkerType.PATH:
+                end = self.value.index(b"\0", offset)
+                targets[offset] = self.node.dt.get_node(self.value[offset:end].decode())
+        return targets
+
     def to_path(self) -> Node:
         """
         Returns the Node referenced by the path stored in the property.
@@ -819,7 +837,14 @@ class DT:
       numbers.
 
     filename:
-      The filename passed to the DT constructor.
+      The current source filename, which can change with a #line directive.
+
+    initial_filename:
+      The filename passed to the DT constructor, or None for an empty tree.
+
+    included_files:
+      A list of absolute paths opened by /include/ and /incbin/, in the
+      order they were first encountered. Each path appears only once.
     """
 
     #
@@ -860,6 +885,8 @@ class DT:
         self.phandle2node: dict[int, Node] = {}
         self.memreserves: list[tuple[set[str], int, int]] = []
         self.filename = filename
+        self.initial_filename: Optional[str] = filename
+        self.included_files: list[str] = []
 
         self._force = force
         self._base_dir = base_dir or os.getcwd()
@@ -972,6 +999,86 @@ class DT:
         node._name = new_name
         node.parent = new_parent
         new_parent.nodes[new_name] = node
+
+    def prune_node(self, node: Node) -> None:
+        """
+        Removes 'node' and its subtree from the devicetree, keeping all DT
+        lookup tables consistent. Raises DTError if 'node' is the root, is
+        not attached to this tree, or is the target of a phandle reference,
+        a path reference such as &label, or an alias in /aliases from outside
+        the subtree. Plain string properties, such as paths in /chosen, are
+        not references and are left alone.
+
+        node:
+          The Node instance to remove. Must not be the root node.
+        """
+        if node.dt is not self:
+            _err(f"node {node.path} does not belong to this devicetree")
+        if node.parent is None:
+            _err("cannot prune root node")
+        cursor: Optional[Node] = node
+        while cursor is not None and cursor.parent is not None:
+            if cursor.parent.nodes.get(cursor.name) is not cursor:
+                _err(f"node {node.path} is not attached to this devicetree")
+            cursor = cursor.parent
+        if cursor is not self._root:
+            _err(f"node {node.path} does not belong to this devicetree")
+
+        removed = set(node.node_iter())
+        removed_props = {prop for item in removed for prop in item.props.values()}
+
+        for other in self.node_iter():
+            if other in removed:
+                continue
+            for prop in other.props.values():
+                for offset, marker_type, _ in prop._markers:
+                    if marker_type is _MarkerType.PHANDLE:
+                        phandle = int.from_bytes(prop.value[offset:offset + 4], "big")
+                        if self.phandle2node.get(phandle) in removed:
+                            _err(f"cannot prune {node.path}: referenced by "
+                                 f"{other.path}:{prop.name}")
+                    elif marker_type is _MarkerType.PATH:
+                        end = prop.value.find(b"\0", offset)
+                        if end >= 0:
+                            try:
+                                target = self.get_node(prop.value[offset:end].decode("utf-8"))
+                            except (UnicodeDecodeError, DTError):
+                                target = None
+                            if target in removed:
+                                _err(f"cannot prune {node.path}: referenced by "
+                                     f"{other.path}:{prop.name}")
+
+        aliases_node = self.root.nodes.get("aliases")
+        if aliases_node is not None and aliases_node not in removed:
+            for alias, target in self.alias2node.items():
+                if target in removed:
+                    _err(f"cannot prune {node.path}: referenced by /aliases:{alias}")
+
+        node._del()
+
+        self.label2node = {
+            label: target for label, target in self.label2node.items()
+            if target not in removed
+        }
+        self.label2prop = {
+            label: prop for label, prop in self.label2prop.items()
+            if prop not in removed_props
+        }
+        self.label2prop_offset = {
+            label: entry for label, entry in self.label2prop_offset.items()
+            if entry[0] not in removed_props
+        }
+        self.phandle2node = {
+            phandle: target for phandle, target in self.phandle2node.items()
+            if target not in removed
+        }
+        if aliases_node is None or aliases_node in removed:
+            self.alias2node = {}
+        else:
+            self.alias2node = {
+                alias: target for alias, target in self.alias2node.items()
+                if alias in aliases_node.props and target not in removed
+            }
 
     def node_iter(self) -> Iterable[Node]:
         """
@@ -1109,6 +1216,8 @@ class DT:
         ]
 
         ret.filename = self.filename
+        ret.initial_filename = self.initial_filename
+        ret.included_files = list(self.included_files)
 
         return ret
 
@@ -2119,6 +2228,13 @@ class DT:
 
         return _unescape_re.sub(sub, b)
 
+    def _record_included(self, path: str) -> None:
+        # Keep the path exactly as opened: normalizing '..' textually would name
+        # a different file when a directory component is a symlink.
+        resolved = path if os.path.isabs(path) else os.path.join(os.getcwd(), path)
+        if resolved not in self.included_files:
+            self.included_files.append(resolved)
+
     def _open(self, filename, mode="r", **kwargs):
         # Wrapper around standard Python open(), accepting the same params.
         # But searches for a 'filename' file in the directory of the current
@@ -2131,7 +2247,10 @@ class DT:
         # Try the directory of the current file first
         dirname = os.path.dirname(self.filename)
         try:
-            return open(os.path.join(dirname, filename), mode, **kwargs)
+            candidate = os.path.join(dirname, filename)
+            stream = open(candidate, mode, **kwargs)  # noqa: SIM115
+            self._record_included(candidate)
+            return stream
         except OSError as e:
             if e.errno != errno.ENOENT:
                 self._parse_error(e)
@@ -2139,7 +2258,10 @@ class DT:
             # Try each directory from the include path
             for path in self._include_path:
                 try:
-                    return open(os.path.join(path, filename), mode, **kwargs)
+                    candidate = os.path.join(path, filename)
+                    stream = open(candidate, mode, **kwargs)  # noqa: SIM115
+                    self._record_included(candidate)
+                    return stream
                 except OSError as e:
                     if e.errno != errno.ENOENT:
                         self._parse_error(e)

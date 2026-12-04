@@ -2518,7 +2518,8 @@ class EDT:
       the value.
 
     dts_path:
-      The .dts path passed to __init__()
+      The .dts path passed to __init__(), or the initial filename of the
+      supplied DT when the path is None.
 
     dts_source:
       The final DTS source code of the loaded devicetree after merging nodes
@@ -2556,12 +2557,18 @@ class EDT:
                  infer_binding_for_paths: Optional[Iterable[str]] = None,
                  vendor_prefixes: Optional[dict[str, str]] = None,
                  werror: bool = False,
-                 warn_bus_mismatch: bool = False):
+                 warn_bus_mismatch: bool = False,
+                 dt: Optional[DT] = None):
         """EDT constructor.
 
         dts:
           Path to devicetree .dts file. Passing None for this value
-          is only for internal use; do not do that outside of edtlib.
+          is only for internal use unless 'dt' is provided.
+
+        dt:
+          Optional pre-parsed dtlib.DT instance. When given, EDT uses it
+          directly instead of re-parsing 'dts'. The 'dts_path' attribute is
+          set to 'dts' if given, or to dt.initial_filename otherwise.
 
         bindings_dirs:
           List of paths to directories containing bindings, in YAML format.
@@ -2648,7 +2655,12 @@ class EDT:
         # lifetime of this EDT if cpu.yaml is not in bindings_dirs.
         self._cpu_binding: Optional[Binding] = None
 
-        if dts is not None:
+        if dt is not None:
+            self._dt = dt
+            if dts is None:
+                self.dts_path = dt.initial_filename  # type: ignore
+            self._finish_init()
+        elif dts is not None:
             try:
                 self._dt = DT(dts, base_dir=workspace_dir)
             except DTError as e:
