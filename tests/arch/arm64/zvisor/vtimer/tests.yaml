@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  arch.arm64.vtimer:
+    tags: [timer, zvisor]
+    platform_allow: qemu_cortex_a53
+    integration_platforms: [qemu_cortex_a53]

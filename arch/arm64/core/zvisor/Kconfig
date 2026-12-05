@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config ARM64_VTIMER
+	bool "Virtual ARM architectural timer state"
+	depends on ARM64
+	help
+	  Provide the virtual ARM timer pending state used by virtualization adapters.
