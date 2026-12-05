@@ -92,6 +92,7 @@ struct gicv3_cpuif_state {
 	uint64_t ich_ap1r_el2[GICV3_VIRT_MAX_APRS];
 	uint64_t ich_lr_el2[GICV3_VIRT_MAX_LRS];
 	uint64_t loaded_lr_el2[GICV3_VIRT_MAX_LRS];
+	uint32_t lr_hw_gen[GICV3_VIRT_MAX_LRS];
 	uint32_t level_lrs;
 	/* Active-only entries restored from ISACTIVER, never acknowledged by the Guest. */
 	uint32_t restored_lrs;
@@ -138,25 +139,45 @@ struct __may_alias gicv3_cpu_state {
 	struct gicv3_cpuif_state cpuif;
 };
 
+struct gicv3_phys_saved {
+	uint32_t intid;
+	uint32_t group;
+	uint32_t groupmod;
+	uint32_t icfgr;
+	uint64_t route;
+	uint8_t priority;
+	bool enabled;
+	bool valid;
+};
 
 struct __may_alias gicv3_state {
 	uint32_t gicd_ctlr;
+	uint32_t spi_owned[GICV3_VIRT_MAX_SPI_WORDS];
 	uint32_t vspi_mask[GICV3_VIRT_MAX_SPI_WORDS];
 	uint32_t spi_enable[GICV3_VIRT_MAX_SPI_WORDS];
 	uint32_t spi_pending[GICV3_VIRT_MAX_SPI_WORDS];
 	uint32_t spi_level[GICV3_VIRT_MAX_SPI_WORDS];
 	uint32_t spi_active[GICV3_VIRT_MAX_SPI_WORDS];
+	uint32_t spi_phys_active[GICV3_VIRT_MAX_SPI_WORDS];
+	uint32_t spi_hw_gen[GICV3_VIRT_MAX_INTID];
 	uint64_t spi_route[GICV3_VIRT_MAX_INTID];
 	uint8_t spi_priority[GICV3_VIRT_MAX_INTID];
 	uint8_t spi_config[GICV3_VIRT_MAX_INTID];
 	uint8_t spi_init_priority[GICV3_VIRT_MAX_INTID];
+	uint64_t phys_affinity[GICV3_VIRT_MAX_VCPUS];
+	struct gicv3_phys_saved phys_saved[GICV3_VIRT_MAX_OWNED_SPIS];
+	size_t phys_saved_count;
 	struct gicv3_virt_cpu_state *cpus;
 	size_t cpu_count;
+	gicv3_virt_route_cb_t route_cb;
+	void *route_user_data;
 	uint8_t boot_cpu;
 	uint8_t prio_mask;
 	int32_t sync_owner;
 	uint64_t deliverable_irqs;
+	bool physical;
 	bool lifecycle;
+	bool configured;
 	struct k_spinlock lock;
 };
 
@@ -206,6 +227,11 @@ static inline bool gicv3_intid_is_spi(uint32_t intid)
 	       (intid < GICV3_VIRT_MAX_ASSIGNED_INTID);
 }
 
+static inline bool gicv3_spi_owned(const struct gicv3_state *gic, uint32_t intid)
+{
+	return gicv3_intid_is_spi(intid) &&
+	       ((gic->spi_owned[gicv3_spi_word(intid)] & gicv3_spi_mask(intid)) != 0U);
+}
 
 static inline bool gicv3_spi_virtual(const struct gicv3_state *gic, uint32_t intid)
 {
@@ -213,10 +239,9 @@ static inline bool gicv3_spi_virtual(const struct gicv3_state *gic, uint32_t int
 	       ((gic->vspi_mask[gicv3_spi_word(intid)] & gicv3_spi_mask(intid)) != 0U);
 }
 
-
 static inline bool gicv3_spi_accessible(const struct gicv3_state *gic, uint32_t intid)
 {
-	return gicv3_spi_virtual(gic, intid);
+	return gicv3_spi_owned(gic, intid) || gicv3_spi_virtual(gic, intid);
 }
 
 static inline bool gicv3_spi_is_edge(const struct gicv3_state *gic, uint32_t intid)
@@ -265,7 +290,6 @@ static inline uint32_t gicv3_deliverable_icfgr_mask(const struct gicv3_state *gi
 	return mask;
 }
 
-
 uint64_t gicv3_access_mask(size_t size);
 bool gicv3_mmio_access_size_valid(size_t size);
 bool gicv3_reg_word(uint32_t offset, uint32_t base, size_t count,
@@ -276,7 +300,6 @@ bool gicv3_priority_write(uint8_t *priority, size_t count,
 			  uint32_t offset, size_t size, uint64_t value,
 			  uint8_t prio_mask);
 bool gicv3_id_read(uint32_t offset, uint8_t pidr0, uint64_t *value);
-
 
 int gicv3_irq_is_active_locked(
 	const struct gicv3_state *gic, uint32_t cpu, uint32_t irq, bool *active);
@@ -332,7 +355,16 @@ uint64_t gicv3_virt_cpuif_lr_read(size_t index);
 int gicv3_cpuif_irq_is_active_lr(const struct gicv3_cpuif_state *state,
 				 uint32_t intid, bool *active);
 
-
+void gicv3_spi_physical_sync_locked(struct gicv3_state *gic);
+void gicv3_spi_physical_disable_all_locked(struct gicv3_state *gic);
+void gicv3_spi_physical_deactivate_locked(struct gicv3_state *gic,
+					  uint32_t intid);
+void gicv3_spi_physical_configure_locked(struct gicv3_state *gic, uint32_t intid);
+void gicv3_spi_physical_write_bits_locked(const struct gicv3_state *gic,
+					  size_t word, uint32_t offset,
+					  uint32_t mask);
+uint32_t gicv3_spi_physical_read_bits_locked(const struct gicv3_state *gic,
+					     size_t word, uint32_t offset);
 int32_t gicv3_affinity_to_vcpu_locked(const struct gicv3_state *gic,
 				      uint64_t route);
 uint64_t gicv3_affinity_to_irouter(uint64_t affinity);

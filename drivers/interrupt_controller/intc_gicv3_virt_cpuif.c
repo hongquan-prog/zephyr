@@ -657,6 +657,21 @@ static uint64_t make_software_lr(const struct gicv3_state *gic, uint32_t cpu,
 	       ICH_LR_EL2_EOI | ICH_LR_EL2_GROUP1 | state_bits;
 }
 
+static uint64_t make_hardware_lr(const struct gicv3_state *gic, uint32_t cpu,
+				 uint32_t irq, uint64_t state_bits)
+{
+	return (uint64_t)irq |
+	       ((uint64_t)irq_priority(gic, cpu, irq) << ICH_LR_EL2_PRIORITY_SHIFT) |
+	       (((uint64_t)irq << 32U) & ICH_LR_EL2_PINTID_MASK) |
+	       ICH_LR_EL2_GROUP1 | ICH_LR_EL2_HW | state_bits;
+}
+
+static bool spi_phys_backed(const struct gicv3_state *gic, uint32_t irq)
+{
+	return gicv3_intid_is_spi(irq) && gicv3_spi_owned(gic, irq) &&
+	       ((gic->spi_phys_active[gicv3_spi_word(irq)] &
+		 gicv3_spi_mask(irq)) != 0U);
+}
 
 static void irq_set_pending(struct gicv3_state *gic, uint32_t cpu,
 			    uint32_t irq);
@@ -685,6 +700,7 @@ void gicv3_unqueue_cpu_pending_locked(struct gicv3_state *gic, uint32_t cpu)
 		*lr &= ~ICH_LR_EL2_STATE_PENDING;
 		if ((*lr & ICH_LR_EL2_STATE_MASK) == 0ULL) {
 			*lr = 0ULL;
+			state->lr_hw_gen[slot] = 0U;
 		}
 	}
 }
@@ -719,7 +735,7 @@ static uint32_t irq_scan_word(const struct gicv3_state *gic, uint32_t cpu,
 	} else {
 		size_t spi = word - 1U;
 
-		accessible = gic->vspi_mask[spi];
+		accessible = gic->spi_owned[spi] | gic->vspi_mask[spi];
 		if (spi == gicv3_spi_word(GICV3_VIRT_MAX_ASSIGNED_INTID)) {
 			/* INTIDs from GICV3_VIRT_MAX_ASSIGNED_INTID are reserved. */
 			accessible &= gicv3_spi_mask(GICV3_VIRT_MAX_ASSIGNED_INTID) - 1U;
@@ -762,6 +778,7 @@ static void inject_software_active(struct gicv3_state *gic, uint32_t index)
 
 		while (bits != 0U) {
 			uint32_t irq = irq_scan_next(&bits, word);
+			bool phys;
 			uint64_t lr;
 			size_t slot;
 			uint32_t slot_bit;
@@ -779,10 +796,14 @@ static void inject_software_active(struct gicv3_state *gic, uint32_t index)
 				return;
 			}
 
+			phys = spi_phys_backed(gic, irq);
 			slot_bit = gicv3_bit32((uint32_t)slot);
-			lr = make_software_lr(gic, index, irq, ICH_LR_EL2_STATE_ACTIVE);
+			lr = phys ? make_hardware_lr(gic, index, irq,
+						     ICH_LR_EL2_STATE_ACTIVE) :
+				    make_software_lr(gic, index, irq,
+						     ICH_LR_EL2_STATE_ACTIVE);
 			state->level_lrs &= ~slot_bit;
-			if (irq_bank_enabled(gic, index, irq) &&
+			if (!phys && irq_bank_enabled(gic, index, irq) &&
 			    irq_is_pending(gic, index, irq)) {
 				lr |= ICH_LR_EL2_STATE_PENDING;
 				if (!irq_has_software_pending(gic, index, irq) &&
@@ -793,6 +814,7 @@ static void inject_software_active(struct gicv3_state *gic, uint32_t index)
 			}
 			state->ich_lr_el2[slot] = lr;
 			state->restored_lrs |= slot_bit;
+			state->lr_hw_gen[slot] = phys ? gic->spi_hw_gen[irq] : 0U;
 			irq_clear_software_active(gic, index, irq);
 		}
 	}
@@ -876,6 +898,7 @@ static size_t spill_software_active_lr(struct gicv3_state *gic, uint32_t index)
 		irq_set_software_active(gic, index, evicted_irq);
 		state->ich_lr_el2[victim] = 0ULL;
 		state->level_lrs &= ~gicv3_bit32((uint32_t)victim);
+		state->lr_hw_gen[victim] = 0U;
 	}
 	return victim;
 }
@@ -919,7 +942,7 @@ static void inject_pending(struct gicv3_state *gic, uint32_t index)
 		    ((lr & ICH_LR_EL2_HW) != 0ULL)) {
 			continue;
 		}
-		if (irq_is_accessible(gic, irq) &&
+		if (!spi_phys_backed(gic, irq) && irq_is_accessible(gic, irq) &&
 		    irq_bank_enabled(gic, index, irq) &&
 		    irq_is_pending(gic, index, irq) &&
 		    irq_routed_here(gic, index, irq)) {
@@ -943,6 +966,7 @@ static void inject_pending(struct gicv3_state *gic, uint32_t index)
 	for (size_t injected = 0U; injected < (size_t)state->lr_count; injected++) {
 		uint32_t selected = select_pending(gic, index);
 		size_t slot;
+		bool selected_phys;
 		uint32_t slot_bit;
 
 		if (selected == GICV3_VIRT_MAX_INTID) {
@@ -964,8 +988,16 @@ static void inject_pending(struct gicv3_state *gic, uint32_t index)
 		}
 		slot_bit = gicv3_bit32((uint32_t)slot);
 		state->restored_lrs &= ~slot_bit;
-		state->ich_lr_el2[slot] = make_software_lr(
-			gic, index, selected, ICH_LR_EL2_STATE_PENDING);
+		selected_phys = spi_phys_backed(gic, selected);
+		if (selected_phys) {
+			state->ich_lr_el2[slot] = make_hardware_lr(
+				gic, index, selected, ICH_LR_EL2_STATE_PENDING);
+			state->lr_hw_gen[slot] = gic->spi_hw_gen[selected];
+		} else {
+			state->ich_lr_el2[slot] = make_software_lr(
+				gic, index, selected, ICH_LR_EL2_STATE_PENDING);
+			state->lr_hw_gen[slot] = 0U;
+		}
 		if (!irq_has_software_pending(gic, index, selected) &&
 		    irq_is_level(gic, index, selected)) {
 			state->level_lrs |= slot_bit;
@@ -1272,7 +1304,8 @@ int gicv3_virt_cpuif_save_released(
 		uint32_t irq = gicv3_lr_vintid((current != 0ULL) ? current : loaded);
 		uint32_t index_bit = gicv3_bit32((uint32_t)index);
 		bool hw = (loaded & ICH_LR_EL2_HW) != 0ULL;
-		bool hw_current = !hw;
+		bool hw_current = (irq < GICV3_VIRT_MAX_INTID) &&
+				  (state->lr_hw_gen[index] == gic_state->spi_hw_gen[irq]);
 		bool loaded_pending = (loaded & ICH_LR_EL2_STATE_PENDING) != 0ULL;
 		bool loaded_active = (loaded & ICH_LR_EL2_STATE_ACTIVE) != 0ULL;
 		bool current_pending = (current & ICH_LR_EL2_STATE_PENDING) != 0ULL;
@@ -1335,55 +1368,26 @@ int gicv3_virt_cpuif_save_released(
 			}
 		}
 
-		/*
-		 * A Guest EOI (Active -> inactive) completes both software and
-		 * hardware-backed delivery.  Hardware-backed LRs deactivate the
-		 * physical interrupt in hardware, so only the shadow bit remains.
-		 */
 		if (loaded_active && !current_active) {
-			bool active = true;
-			bool settle;
-			int active_ret;
-
 			irq_clear_software_active(gic_state, cpu, irq);
-			active_ret = gicv3_irq_is_active_locked(gic_state, cpu, irq,
-								&active);
-			settle = hw_current &&
-				 !irq_has_software_pending(gic_state, cpu, irq) &&
-				 (active_ret == 0) && !active;
-			/*
-			 * A hardware-backed EOI deactivates the physical interrupt.
-			 * If the line is still asserted the distributor re-signals;
-			 * keeping a software copy would inject without a Host
-			 * acknowledgment and lose the split-EOI contract.  The
-			 * delivery generation guards against retiring a newer
-			 * hardware acknowledgment that arrived after this EOI.
-			 */
-			if (hw && settle) {
-				irq_clear_pending(gic_state, cpu, irq);
-				state->ich_lr_el2[index] &=
-					~ICH_LR_EL2_STATE_PENDING;
-			}
-			if (gicv3_intid_is_spi(irq)) {
-				released |= BIT64((irq < 64U) ? irq : (irq % 32U));
-			}
 		}
 
-		/*
-		 * The Guest cleared a pending interrupt without acknowledging it.
-		 * Drop the shadow pending bit as well unless a newer hardware
-		 * acknowledgment has already replaced this delivery.
-		 */
-		if (loaded_pending && !current_pending && !current_active) {
-			bool retriggered = irq_has_software_pending(gic_state, cpu, irq);
-
-			if (!retriggered && hw_current) {
-				irq_clear_pending(gic_state, cpu, irq);
+		/* The Guest can acknowledge and EOI a pending LR in one residency. */
+		if ((loaded_active || loaded_pending) && !current_active && !current_pending &&
+		    gicv3_intid_is_spi(irq)) {
+			/*
+			 * Only the completed hardware ACK generation owns the physical
+			 * active bit. An unrelated resident PE may have unreadable LRs.
+			 */
+			if (hw && hw_current && !irq_has_software_pending(gic_state, cpu, irq) &&
+			    !irq_loaded_any(gic_state, cpu, irq, ICH_LR_EL2_STATE_PENDING)) {
+				gic_state->spi_phys_active[gicv3_spi_word(irq)] &=
+					~gicv3_spi_mask(irq);
 			}
-
-			if (gicv3_intid_is_spi(irq)) {
-				released |= BIT64((irq < 64U) ? irq : (irq % 32U));
-			}
+		}
+		if (gicv3_intid_is_spi(irq) && !current_active &&
+		    (loaded_active || (loaded_pending && !current_pending))) {
+			released |= BIT64((irq < 64U) ? irq : (irq % 32U));
 		}
 		/*
 		 * A level-backed PPI remains asserted in the shadow bank until
@@ -1401,6 +1405,7 @@ int gicv3_virt_cpuif_save_released(
 		if ((state->ich_lr_el2[index] & ICH_LR_EL2_STATE_MASK) == 0ULL) {
 			state->level_lrs &= ~index_bit;
 			state->ich_lr_el2[index] = 0ULL;
+			state->lr_hw_gen[index] = 0U;
 		}
 	}
 
