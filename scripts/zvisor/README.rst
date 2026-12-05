@@ -5,8 +5,8 @@ ZVisor Devicetree Tooling
 #########################
 
 The Host devicetree is the single source of truth for ZVisor VM topology. The
-tools in ``scripts/zvisor/`` validate the Host ``/zvisor`` subtree and resolve
-its VM resources against the Host devicetree.
+tools in ``scripts/zvisor/`` validate the Host ``/zvisor`` subtree, generate
+static Host VM definitions, and check Zephyr Guest builds against their assigned resources.
 
 Layout and Pipeline
 *******************
@@ -15,17 +15,26 @@ Layout and Pipeline
 
    scripts/zvisor/dts/
    ├── split.py                            Pre-EDT split of zephyr,zvisor containers
+   ├── gen_defines.py                      Host zvisor_generated.h and zvisor_vms.inc
    ├── zvisorlib.py                        Shared resource model, bindings, and atomic I/O
    ├── extract.py                          Host and VM resource extraction
-   └── validate.py                         Host ownership checks
+   └── validate.py                         Host ownership and built Guest EDT/Kconfig checks
 
-Zephyr's devicetree pipeline preprocesses the Host board DTS and overlays,
-parses the merged tree once with ``dtlib``, and invokes ``split.py`` inside
-``gen_edt.py`` whenever a ``zephyr,zvisor`` node is present. ``split.py``
-validates the container and VM bindings, keeps the VM declarations in memory,
-saves the unpruned tree in ``zvisor/zephyr.zvisor.dts`` for Sysbuild variants,
-and removes the containers. ``gen_edt.py`` resolves the declarations against the
-remaining Host EDT and writes ``zvisor/zvisor.json`` before Kconfig runs.
+The build pipeline runs in three stages:
+
+#. Zephyr's devicetree pipeline preprocesses the Host board DTS and overlays,
+   parses the merged tree once with ``dtlib``, and invokes ``split.py`` inside
+   ``gen_edt.py`` whenever a ``zephyr,zvisor`` node is present. ``split.py``
+   validates the container and VM bindings, keeps the VM declarations in memory,
+   saves the unpruned tree in ``zvisor/zephyr.zvisor.dts`` for Sysbuild variants,
+   and removes the containers. ``gen_edt.py`` resolves the declarations against the
+   remaining Host EDT and writes ``zvisor/zvisor.json`` before Kconfig runs.
+#. ``gen_defines.py`` reads only ``zvisor.json`` and emits sizing macros in
+   ``zvisor_generated.h`` and VM descriptors in ``zvisor_vms.inc``.
+#. A Zephyr Guest builds with the ``zvisor_vm`` board DTS. Put hardware differences in the
+   application's ``boards/zvisor_vm.overlay``, driver bindings in ``dts/bindings``, and
+   configuration settings in ``prj.conf``. ``validate.py`` checks its compiled EDT and
+   Kconfig against its VM in ``zvisor.json``.
 
 DTS Input Rules
 ***************
@@ -65,3 +74,21 @@ Mapping properties on the VM node bind them:
 
 Use symbolic node labels rather than literal phandles. Labels are global in the
 Host DTS; use distinct labels per VM. Cross-VM references are rejected.
+
+Standalone Checks
+*****************
+
+To check a separately built Guest:
+
+.. code-block:: console
+
+   python scripts/zvisor/dts/validate.py \
+     --zvisor build/host/zephyr/zvisor/zvisor.json --vm-id 0 \
+     --edt-pickle build/guest/zephyr/edt.pickle --config build/guest/zephyr/.config
+
+The checker compares vCPU IDs and timebases, named register windows, boot RAM, device
+compatibles, GIC redistributor layout and interrupt routing. It checks ``CONFIG_SMP`` and
+``CONFIG_MP_MAX_NUM_CPUS`` against the vCPU count and requires ``CONFIG_NUM_IRQS`` to cover
+the highest assigned virtual interrupt ID.
+Pass ``--shared-vm-id`` for each additional VM using the same image to validate the shared
+Guest hardware description, memory permissions and boot vCPU.

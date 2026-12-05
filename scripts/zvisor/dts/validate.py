@@ -3,15 +3,25 @@
 
 from __future__ import annotations
 
-from devicetree import edtlib
-from extract import (
+import argparse
+import pickle
+import sys
+from pathlib import Path
+
+_DEVICETREE_SRC = str(Path(__file__).resolve().parents[2] / "dts/python-devicetree/src")
+if _DEVICETREE_SRC not in sys.path:
+    sys.path.insert(0, _DEVICETREE_SRC)
+
+from devicetree import edtlib  # noqa: E402
+from extract import (  # noqa: E402
     build_host_snapshot,
     edt_timebase,
     guest_timebase,
+    host_active_cpu_regs,
     host_contiguous_cpu_regs,
     parse_resource_map,
 )
-from zvisorlib import (
+from zvisorlib import (  # noqa: E402
     UINT64_MAX,
     VCPU,
     VM,
@@ -38,11 +48,19 @@ from zvisorlib import (
     map_irq,
     one_ref,
     parent_node,
+    read_config,
+    read_zvisor,
     registers,
     require_uint,
 )
 
 _REGION_ALIGNMENT = 4096
+_PASSTHROUGH_GIC_INTIDS = range(32, 1020)
+_PASSTHROUGH_GIC_MAX_SPIS = 64
+_GIC_IRQ_TYPE_LEVEL = 2
+_GIC_IRQ_TYPE_EDGE = 4
+_GICV3_GICD_SIZE = 0x10000
+_GICV3_GICR_FRAME_SIZE = 0x20000
 
 
 def validate_overlaps(ranges: list[tuple[int, int, str]]) -> None:
@@ -239,28 +257,55 @@ def _resolve_vcpus(
     return tuple(vcpus), tuple(cpu.pcpu for cpu in vcpus)
 
 
-def _resolve_emulated_device(node: Node, nodes: dict[str, Node], vcpu_count: int) -> Device:
+def _resolve_emulated_device(
+    node: Node, nodes: dict[str, Node], vcpu_count: int, host_snapshot: HostSnapshot
+) -> Device:
     compatibles = node.strings("compatible")
     if not compatibles:
         raise node.source.error("virtual device requires a compatible string")
     model = compatibles[0]
     regs = registers(node, nodes)
     if is_arm_gic(compatibles):
+        if (
+            len(regs) != 2
+            or regs[0].size != _GICV3_GICD_SIZE
+            or regs[1].size != vcpu_count * _GICV3_GICR_FRAME_SIZE
+        ):
+            raise node.source.error(
+                "GICv3 emulator requires a 64 KiB GICD window and a 128 KiB per-vCPU GICR window"
+            )
         if node.prop("redistributor-regions") is not None and (
             node.number("redistributor-regions") != 1
         ):
             raise node.source.error("GICv3 emulator requires redistributor-regions = <1>")
-        if node.prop("redistributor-stride") is not None and (
-            len(regs) < 2 or node.number("redistributor-stride") * vcpu_count != regs[1].size
-        ):
-            raise node.source.error("GICv3 redistributor-stride does not match GICR window size")
+        stride = node.number("redistributor-stride", 0)
+        if stride not in (0, _GICV3_GICR_FRAME_SIZE):
+            raise node.source.error("GICv3 redistributor-stride must be 0 or 0x20000")
     irq, priority = None, 0xA0
     if regs:
         specifier = _guest_irq_specifier(node, nodes)
         if specifier is not None:
             _, irq, _, priority = specifier
     else:
-        interrupts(node, nodes)
+        timer_specs = interrupts(node, nodes)
+        if "arm,armv8-timer" in compatibles and host_snapshot.vtimer_irq is not None:
+            if len(timer_specs) < 3:
+                raise node.source.error(
+                    "arm,armv8-timer requires a virtual timer interrupt at index 2"
+                )
+            t_ref, t_cells = timer_specs[2]
+            t_compats = nodes[t_ref.path].strings("compatible")
+            if is_arm_gic(t_compats):
+                if len(t_cells) != 4:
+                    raise node.source.error("GIC interrupt requires a 4-cell specifier")
+                vtimer_intid = map_irq(t_compats, t_cells[0], t_cells[1])
+            else:
+                vtimer_intid = t_cells[0]
+            if vtimer_intid != host_snapshot.vtimer_irq:
+                raise node.source.error(
+                    f"virtual timer INTID {vtimer_intid} differs from Host virtual timer "
+                    f"INTID {host_snapshot.vtimer_irq}"
+                )
     return Device(node.path, model, regs, irq=irq, priority=priority)
 
 
@@ -315,7 +360,23 @@ def _resolve_passthrough_irq(
     if mapped is None:
         raise node.source.error("passthrough Host interrupt has invalid specifier")
     ctrl_path, host_irq, host_flags = mapped
-    if host_flags != guest_flags:
+    if is_arm_gic(guest_controller.strings("compatible")):
+        if guest_intid != host_irq:
+            raise node.source.error("passthrough Guest INTID must match Host INTID")
+        if guest_intid not in _PASSTHROUGH_GIC_INTIDS:
+            raise node.source.error(
+                f"passthrough GIC interrupt INTID {guest_intid} must be an SPI in range "
+                f"{_PASSTHROUGH_GIC_INTIDS.start}-{_PASSTHROUGH_GIC_INTIDS.stop - 1}"
+            )
+        if host_flags != guest_flags:
+            raise node.source.error("passthrough Host and Guest interrupt flags differ")
+        if (host_flags & _GIC_IRQ_TYPE_EDGE) != 0 or (host_flags & _GIC_IRQ_TYPE_LEVEL) == 0:
+            raise node.source.error("passthrough GIC SPI must be level-triggered")
+        if len(passthrough) >= _PASSTHROUGH_GIC_MAX_SPIS:
+            raise node.source.error(
+                f"VM exceeds maximum of {_PASSTHROUGH_GIC_MAX_SPIS} passthrough SPIs"
+            )
+    elif host_flags != guest_flags:
         raise node.source.error("passthrough Host and Guest interrupt flags differ")
     other_users = [
         user for user in host_snapshot.irq_users.get((ctrl_path, host_irq), ()) if user != host_path
@@ -439,6 +500,11 @@ def _resolve_memory_window(
             "Guest reservation overlaps the managed Host RAM; "
             "carve it out of the Host SRAM configuration"
         )
+    for active_addr, active_size, active_path in host_snapshot.active_regs:
+        if hpa < active_addr + active_size and active_addr < hpa + capacity:
+            raise node.source.error(
+                f"Guest memory reservation overlaps active Host device {active_path}"
+            )
     regs = registers(node, nodes)
     if len(regs) != 1 or regs[0].size > selected_size:
         raise node.source.error("Guest memory window exceeds its Host source")
@@ -532,7 +598,7 @@ def _resolve_vm(
                 raise node.source.error(
                     "memory backing and virtualization cannot describe the same node"
                 )
-            device = _resolve_emulated_device(node, nodes, len(vcpus))
+            device = _resolve_emulated_device(node, nodes, len(vcpus), host_snapshot)
             devices.append(device)
             occupied.extend((reg.address, reg.size, node.path) for reg in device.registers)
         elif (
@@ -638,3 +704,205 @@ def validate_shared_vms(zvisor: Zvisor, vm_ids: list[int] | tuple[int, ...]) -> 
             raise ZvisorError(
                 f"VM {peer.id} Guest resource permissions or devices differ from VM {primary.id}"
             )
+
+
+def _edt_node_is_cpu(node: edtlib.Node) -> bool:
+    raw_type = node._node.props.get("device_type")
+    return raw_type is not None and "cpu" in raw_type.to_strings()
+
+
+def _check_guest_cpus(edt: edtlib.EDT, vm: VM, cpus: Node, config: dict[str, str]) -> None:
+    ids = []
+    timebases = {
+        join_cells(cpu.prop("reg").numbers()): guest_timebase(cpu, cpus)
+        for cpu in cpus.children
+        if cpu.enabled and cpu.strings("device_type") == ("cpu",)
+    }
+    for node in edt.get_node("/cpus").children.values():
+        if node.status not in ("okay", "ok") or not _edt_node_is_cpu(node):
+            continue
+        if len(node.regs) != 1 or node.regs[0].addr is None or node.regs[0].size is not None:
+            raise ValueError(f"Guest {node.path} must have one CPU ID")
+        cpu_id = node.regs[0].addr
+        ids.append(cpu_id)
+        if cpu_id in timebases and edt_timebase(node) != timebases[cpu_id]:
+            raise ValueError(f"Guest {node.path} timebase-frequency must equal {timebases[cpu_id]}")
+    expected = sorted(cpu.id for cpu in vm.vcpus)
+    if sorted(ids) != expected:
+        raise ValueError(f"Guest CPUs {ids} differ from VM {vm.id} CPUs {expected}")
+    if "CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC" in config and timebases:
+        expected_tbs = set(timebases.values())
+        if len(expected_tbs) == 1:
+            expected_tb = next(iter(expected_tbs))
+            actual_hz = int(config["CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC"], 0)
+            runtime_freq = config.get("CONFIG_TIMER_READS_ITS_FREQUENCY_AT_RUNTIME") == "y"
+            if actual_hz != expected_tb and not (runtime_freq and actual_hz == 0):
+                raise ValueError(
+                    f"CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC ({actual_hz}) must equal "
+                    f"timebase-frequency ({expected_tb})"
+                )
+
+
+def _check_guest_device(
+    node: edtlib.Node, assigned: Node, nodes: dict[str, Node], vcpu_count: int
+) -> int:
+    if is_arm_gic(node.compats):
+        expected_stride = assigned.number("redistributor-stride", 0) or _GICV3_GICR_FRAME_SIZE
+        expected_regions = assigned.number("redistributor-regions", 1)
+        stride = node.props.get("redistributor-stride")
+        regions = node.props.get("redistributor-regions")
+        actual_stride = (
+            (stride.val or _GICV3_GICR_FRAME_SIZE) if stride is not None else _GICV3_GICR_FRAME_SIZE
+        )
+        if actual_stride != expected_stride or (
+            regions is not None and regions.val != expected_regions
+        ):
+            raise ValueError(f"Guest GIC redistributor layout differs at {node.path}")
+    if any(compat.startswith("arm,psci") for compat in node.compats):
+        expected_method = assigned.strings("method")
+        if expected_method:
+            actual_method = node.props.get("method")
+            if actual_method is None or (actual_method.val,) != expected_method:
+                raise ValueError(
+                    f"Guest PSCI method differs at {node.path}: expected {expected_method[0]}"
+                )
+    expected = []
+    min_irqs = 0
+    for ref, cells in interrupts(assigned, nodes):
+        ctrl_compats = nodes[ref.path].strings("compatible")
+        if is_arm_gic(ctrl_compats):
+            kind, irq, flags, _ = cells
+            expected.append((ref.path, (kind, irq, flags)))
+            min_irqs = max(min_irqs, map_irq(ctrl_compats, kind, irq) + 1)
+        else:
+            expected.append((ref.path, cells))
+            if cells:
+                min_irqs = max(min_irqs, cells[0] + 1)
+    actual = []
+    for irq in node.interrupts:
+        if is_arm_gic(irq.controller.compats):
+            actual.append(
+                (irq.controller.path, (irq.data["type"], irq.data["irq"], irq.data["flags"]))
+            )
+        else:
+            actual.append((irq.controller.path, tuple(irq.data.values())))
+    if actual != expected:
+        raise ValueError(f"Guest interrupts differ at {node.path}: {actual}; expected {expected}")
+    return min_irqs
+
+
+def check_guest(edt: edtlib.EDT, vm: VM, config: dict[str, str]) -> None:
+    nodes = {node.path: node for node in enabled_nodes(vm.tree)}
+    _check_guest_cpus(edt, vm, nodes["/cpus"], config)
+    count = len(vm.vcpus)
+    if (config.get("CONFIG_SMP", "n") == "y") != (count > 1):
+        raise ValueError(f"CONFIG_SMP differs from the assignment of {count} vCPUs")
+    if int(config["CONFIG_MP_MAX_NUM_CPUS"], 0) != count:
+        raise ValueError(f"CONFIG_MP_MAX_NUM_CPUS must equal {count}")
+    if (
+        count > 1
+        and any(dev.model.startswith("arm,psci") for dev in vm.devices)
+        and (config.get("CONFIG_PM_CPU_OPS") != "y" or config.get("CONFIG_PM_CPU_OPS_PSCI") != "y")
+    ):
+        raise ValueError(
+            "SMP Guest with PSCI requires CONFIG_PM_CPU_OPS=y and CONFIG_PM_CPU_OPS_PSCI=y"
+        )
+
+    if config.get("CONFIG_XIP") == "y":
+        raise ValueError("Guest XIP is not supported; Guests must execute from boot RAM")
+    sram = edt.chosen_node("zephyr,sram")
+    if sram is None or sram.path != vm.boot_memory.path:
+        raise ValueError(f"Guest zephyr,sram must select {vm.boot_memory.path}")
+    if "CONFIG_SRAM_BASE_ADDRESS" in config:
+        sram_base = int(config["CONFIG_SRAM_BASE_ADDRESS"], 0)
+        if sram_base != vm.boot_memory.gpa:
+            raise ValueError(
+                f"CONFIG_SRAM_BASE_ADDRESS ({sram_base:#x}) must equal "
+                f"boot GPA ({vm.boot_memory.gpa:#x})"
+            )
+    if "CONFIG_SRAM_SIZE" in config:
+        sram_bytes = int(config["CONFIG_SRAM_SIZE"], 0) * 1024
+        if sram_bytes <= 0 or sram_bytes > vm.boot_memory.size:
+            raise ValueError(
+                f"CONFIG_SRAM_SIZE ({sram_bytes:#x} bytes) exceeds "
+                f"boot RAM ({vm.boot_memory.size:#x} bytes)"
+            )
+
+    devices = {item.path for item in (*vm.devices, *vm.passthrough)}
+    expected_regs = {
+        item.path: [(reg.address, reg.size) for reg in item.registers]
+        for item in (*vm.devices, *vm.passthrough)
+        if item.registers
+    }
+    for window in vm.memory:
+        expected_regs.setdefault(window.path, []).append((window.gpa, window.size))
+
+    min_irqs = 0
+    for node in edt.nodes:
+        if node.status not in ("okay", "ok") or node.path == "/":
+            continue
+        if node.compats and node.binding is None:
+            raise ValueError(f"target Zephyr has no binding for {node.path}: {node.compats}")
+        if node.parent.path == "/cpus" and _edt_node_is_cpu(node):
+            continue
+        expected = expected_regs.pop(node.path, None)
+        if expected is not None:
+            actual = host_contiguous_cpu_regs(node)
+            if actual is None or actual != expected:
+                raise ValueError(
+                    f"Guest registers differ at {node.path}: {actual}; expected {expected}"
+                )
+        else:
+            actual = host_active_cpu_regs(node)
+            if actual:
+                raise ValueError(f"Guest registers differ at {node.path}: {actual}; expected []")
+        if node.path in devices:
+            devices.remove(node.path)
+            assigned = nodes[node.path]
+            if tuple(node.compats) != assigned.strings("compatible"):
+                raise ValueError(f"Guest compatible differs at {node.path}")
+            names = assigned.strings("reg-names") or (None,) * len(node.regs)
+            if tuple(reg.name for reg in node.regs) != names:
+                raise ValueError(f"Guest reg-names differ at {node.path}: expected {names}")
+            min_irqs = max(min_irqs, _check_guest_device(node, assigned, nodes, count))
+        elif node.interrupts:
+            raise ValueError(f"unassigned Guest device {node.path}")
+
+    missing = devices.union(expected_regs)
+    if missing:
+        raise ValueError(f"Guest node {min(missing)} is missing")
+    if int(config["CONFIG_NUM_IRQS"], 0) < min_irqs:
+        raise ValueError(f"CONFIG_NUM_IRQS must be at least {min_irqs}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Check a built Guest against its VM resources.", allow_abbrev=False
+    )
+    parser.add_argument("--zvisor", type=Path, required=True)
+    parser.add_argument("--vm-id", type=int, required=True)
+    parser.add_argument("--shared-vm-id", type=int, action="append", default=[])
+    parser.add_argument("--edt-pickle", type=Path, required=True)
+    parser.add_argument("--config", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        resources = read_zvisor(args.zvisor)
+        validate_shared_vms(resources, [args.vm_id, *args.shared_vm_id])
+        vm = next(vm for vm in resources.vms if vm.id == args.vm_id)
+        with args.edt_pickle.open("rb") as stream:
+            edt = pickle.load(stream)
+        check_guest(edt, vm, read_config(args.config))
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        pickle.PickleError,
+        edtlib.EDTError,
+        ZvisorError,
+    ) as error:
+        sys.exit(f"Guest resource check failed: {error}")
+    print("Guest EDT and configuration match the assigned VM resources")
+
+
+if __name__ == "__main__":
+    main()
