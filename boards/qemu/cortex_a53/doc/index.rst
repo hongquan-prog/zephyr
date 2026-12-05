@@ -85,6 +85,9 @@ enabled and without secure firmware, so PSCI is reached through SMC:
    :board: qemu_cortex_a53/qemu_cortex_a53/el2
    :goals: run
 
+The ``qemu_cortex_a53/qemu_cortex_a53/smp_el2`` variant runs the same EL2 kernel on two CPUs and
+starts the secondary CPU through PSCI.
+
 Debugging
 =========
 

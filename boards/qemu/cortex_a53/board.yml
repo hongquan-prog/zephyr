@@ -8,3 +8,4 @@ board:
     - name: smp
     - name: xip
     - name: el2
+    - name: smp_el2
