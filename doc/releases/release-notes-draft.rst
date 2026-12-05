@@ -445,6 +445,13 @@ Other notable changes
     display, connected over the FMC parallel interface, and its capacitive touch panel. The display
     accepts RGB565 pixels only; other pixel formats are not supported on this interface yet.
 
+* ZVisor provides an experimental ARM64 EL2 Host for statically partitioned
+  EL1 Guests. Devicetree defines CPU and memory ownership, Sysbuild packages
+  Zephyr Guest images, and the Host shell manages VM lifecycles. Guests can
+  share memory and signal each other with doorbell interrupts through emulated
+  ``qemu,ivshmem-flat`` devices. See :ref:`zvisor_hypervisor` for supported
+  configurations and limitations.
+
 * Bluetooth
 
   * :kconfig:option:`CONFIG_BT_PRIVACY` can now be enabled in Broadcaster- and Observer-only builds,
