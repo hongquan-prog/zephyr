@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  drivers.interrupt_controller.gic_v3_virt:
+    tags: [interrupt_controller, zvisor]
+    platform_allow: qemu_cortex_a53/qemu_cortex_a53/el2
+    integration_platforms: [qemu_cortex_a53/qemu_cortex_a53/el2]
+  drivers.interrupt_controller.gic_v3_virt.split_eoi:
+    tags: [interrupt_controller, zvisor]
+    platform_allow: qemu_cortex_a53/qemu_cortex_a53/el2
+    integration_platforms: [qemu_cortex_a53/qemu_cortex_a53/el2]
+    extra_configs:
+      - CONFIG_GIC_V3_EOI_MODE=y
