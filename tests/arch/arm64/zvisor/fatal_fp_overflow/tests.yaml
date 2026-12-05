@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  tags:
+    - arm64
+    - vcpu
+    - demand_paging
+  harness: console
+  harness_config:
+    type: multi_line
+    ordered: true
+    regex:
+      - "fatal_fp_overflow: triggering recoverable page fault"
+      - ">>> ZEPHYR FATAL ERROR 0: CPU exception"
+      - "fatal_fp_overflow: halting"
+  # The test deliberately ends in a fatal error and a halt.
+  ignore_faults: true
+  ignore_qemu_crash: true
+  platform_allow:
+    - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+  integration_platforms:
+    - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+
+tests:
+  arch.arm64.fatal_fp_overflow: {}

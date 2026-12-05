@@ -80,7 +80,7 @@ struct _thread_arch {
 #endif
 	uint8_t exception_depth;
 	/* Keep large structures at the end to avoid offset issues */
-#ifdef CONFIG_FPU_SHARING
+#if defined(CONFIG_FPU_SHARING) || defined(CONFIG_ARM64_VCPU)
 	struct z_arm64_fp_context saved_fp_context;
 #endif
 #ifdef CONFIG_ARM_PAC_PER_THREAD

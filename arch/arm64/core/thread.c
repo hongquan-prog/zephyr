@@ -100,6 +100,18 @@ void arch_new_thread(struct k_thread *thread, k_thread_stack_t *stack,
 
 	pInitCtx = Z_STACK_PTR_TO_FRAME(struct arch_esf, stack_ptr);
 
+#ifdef CONFIG_ARM64_VCPU
+	/*
+	 * The initial exception frame occupies the top of the usable stack.
+	 * Refuse to create a thread whose stack cannot hold it instead of
+	 * writing below the stack buffer into the reserved area.
+	 */
+	if (unlikely((uintptr_t)pInitCtx <
+		     (uintptr_t)K_KERNEL_STACK_BUFFER(stack))) {
+		k_panic();
+	}
+#endif
+
 	pInitCtx->x0 = (uint64_t)entry;
 	pInitCtx->x1 = (uint64_t)p1;
 	pInitCtx->x2 = (uint64_t)p2;

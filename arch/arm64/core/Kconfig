@@ -171,7 +171,7 @@ config ISR_STACK_SIZE
 	default 4096
 
 config TEST_EXTRA_STACK_SIZE
-	default 4096 if FPU_SHARING
+	default 4096 if FPU_SHARING || ARM64_VCPU
 	default 2048
 
 config SYSTEM_WORKQUEUE_STACK_SIZE
@@ -388,6 +388,12 @@ config ARM64_KERNEL_EL2
 	  Zephyr based hypervisor bring-up where Zephyr owns the CPU
 	  virtualization state and guest operating systems run at lower
 	  exception levels.
+
+	  The EL1 vCPU backend preserves FP/SIMD state eagerly across every
+	  exception and thread switch so the Guest can own CPACR_EL1 without
+	  entering lazy FPU tracking. The preserved state is kept in the thread
+	  and per-CPU contexts, so an exception frame keeps the same size as
+	  an EL1 frame.
 
 	  This option does not provide stage-2 translation or guest entry by
 	  itself. Architecture backends still need to implement those pieces

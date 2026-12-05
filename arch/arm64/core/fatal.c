@@ -606,6 +606,23 @@ static void dump_ptable_walk(uintptr_t addr)
 }
 #endif
 
+/*
+ * A demand-paging fault may only be resolved and returned from while the
+ * interrupted FP/SIMD state is preserved. Once the vCPU exception depth
+ * exceeds the per-CPU save slots, the state was left untouched, so resuming
+ * would run the interrupted code with clobbered registers.
+ */
+static inline bool demand_paging_recovery_allowed(void)
+{
+#ifdef CONFIG_ARM64_VCPU
+	if (arch_curr_cpu()->arch.nested_fp_overflow != 0U) {
+		return false;
+	}
+#endif
+
+	return true;
+}
+
 void z_arm64_fatal_error(unsigned int reason, struct arch_esf *esf)
 {
 	uint64_t esr = 0;
@@ -651,6 +668,7 @@ void z_arm64_fatal_error(unsigned int reason, struct arch_esf *esf)
 
 		if (IS_ENABLED(CONFIG_DEMAND_PAGING) &&
 		    reason != K_ERR_STACK_CHK_FAIL &&
+		    demand_paging_recovery_allowed() &&
 		    z_arm64_do_demand_paging(esf, esr, far)) {
 			return;
 		}

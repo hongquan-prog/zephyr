@@ -11,6 +11,10 @@
 
 #define _thread_offset_to_exception_depth \
 	(___thread_t_arch_OFFSET + ___thread_arch_t_exception_depth_OFFSET)
+#if defined(CONFIG_FPU_SHARING) || defined(CONFIG_ARM64_VCPU)
+#define thread_offset_to_saved_fp_context \
+	(___thread_t_arch_OFFSET + ___thread_arch_t_saved_fp_context_OFFSET)
+#endif
 
 #define _thread_offset_to_callee_saved_x19_x20 \
 	(___thread_t_callee_saved_OFFSET + ___callee_saved_t_x19_x20_OFFSET)
@@ -26,6 +30,13 @@
 	(___thread_t_callee_saved_OFFSET + ___callee_saved_t_x29_sp_el0_OFFSET)
 #define _thread_offset_to_callee_saved_sp_elx_lr \
 	(___thread_t_callee_saved_OFFSET + ___callee_saved_t_sp_elx_lr_OFFSET)
+
+#ifdef CONFIG_ARM64_VCPU
+#define _cpu_offset_to_nested_fp \
+	(___cpu_t_arch_OFFSET + ___cpu_arch_t_nested_fp_OFFSET)
+#define _cpu_offset_to_nested_fp_overflow \
+	(___cpu_t_arch_OFFSET + ___cpu_arch_t_nested_fp_overflow_OFFSET)
+#endif
 
 #ifdef CONFIG_ARM64_SAFE_EXCEPTION_STACK
 #define _cpu_offset_to_safe_exception_stack \

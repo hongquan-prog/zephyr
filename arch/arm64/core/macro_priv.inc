@@ -78,6 +78,23 @@
 .endm
 #endif
 
+/*
+ * Get the current thread pointer, branching to \skip when the kernel has not
+ * installed one yet. The kernel keeps the pointer in TPIDR_EL1 only when
+ * CONFIG_ARCH_HAS_CUSTOM_CURRENT_IMPL is enabled; otherwise it is reached
+ * through the current CPU.
+ */
+.macro get_current_thread xreg0, skip
+#ifdef CONFIG_ARCH_HAS_CUSTOM_CURRENT_IMPL
+	mrs	\xreg0, tpidr_el1
+#else
+	get_cpu	\xreg0
+	cbz	\xreg0, \skip
+	ldr	\xreg0, [\xreg0, #___cpu_t_current_OFFSET]
+#endif
+	cbz	\xreg0, \skip
+.endm
+
 #endif /* _ASMLANGUAGE */
 
 #endif /* _MACRO_PRIV_INC_ */
