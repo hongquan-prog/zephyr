@@ -19,11 +19,13 @@ from devicetree import dtlib
 RESOURCE_SCHEMA_VERSION = 10
 UINT64_MAX = (1 << 64) - 1
 UINT32_MAX = (1 << 32) - 1
+UINT16_MAX = (1 << 16) - 1
 
 DEFAULT_BINDINGS_DIR = Path(__file__).resolve().parents[3] / "dts" / "bindings"
 
 ZVISOR_COMPAT = "zephyr,zvisor"
 VM_COMPAT = "zephyr,zvisor-vm"
+IVSHMEM_FLAT_COMPAT = "qemu,ivshmem-flat"
 VM_VCPUS_PROP = "zephyr,zvisor-vcpus"
 VM_BOOT_CPU_PROP = "zephyr,zvisor-boot-cpu"
 VM_MEMORY_PROP = "zephyr,zvisor-memory"
@@ -185,6 +187,7 @@ class Device:
     irq: int | None = None
     priority: int = 0xA0
     irq_edge: bool = False
+    group_id: int = 0
 
 
 @dataclass(frozen=True)

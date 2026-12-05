@@ -69,7 +69,12 @@ Mapping properties on the VM node bind them:
 * **Virtual devices** (``zephyr,zvisor-virtual``): native Guest virtual
   devices listed in ``zephyr,zvisor-virtual`` (such as
   ``"arm,gic-v3", "arm,gic"`` with a 64 KiB distributor and 128 KiB per-vCPU
-  redistributor, ``"arm,armv8-timer"``, or ``"arm,psci-0.2"``).
+  redistributor, ``"arm,armv8-timer"``, ``"arm,psci-0.2"``, or
+  ``"qemu,ivshmem-flat"``). A ``qemu,ivshmem-flat`` node appears in both
+  ``zephyr,zvisor-virtual`` (trapped ``mmr`` registers and optional edge SPI
+  doorbell) and ``zephyr,zvisor-memory`` (shared ``shmem`` backing window in
+  Host ``reserved-memory``). A virtual device interrupt on a GIC must be an
+  SPI with an INTID from 32 to 63.
 * **Passthrough devices** (``zephyr,zvisor-passthrough``): native Guest
   peripheral nodes paired with disabled Host peripherals as
   ``<&guest_dev &host_dev>`` in ``zephyr,zvisor-passthrough``. Host peripherals

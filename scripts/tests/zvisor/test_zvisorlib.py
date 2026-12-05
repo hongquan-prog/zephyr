@@ -1421,6 +1421,262 @@ def test_validate_shared_vms_normalizes_status(tmp_path):
     validate.validate_shared_vms(same, [0, 7])
 
 
+_IVSHMEM_FLAT_BINDING = """# SPDX-License-Identifier: Apache-2.0
+description: QEMU ivshmem-flat virtual shared memory device
+compatible: "qemu,ivshmem-flat"
+include: base.yaml
+properties:
+  reg: { required: true }
+  reg-names: { required: true }
+  interrupts: { type: array }
+  num-vectors:
+    type: int
+    default: 1
+    enum:
+      - 1
+"""
+
+
+def _write_ivshmem_binding(tmp_path, text=_IVSHMEM_FLAT_BINDING):
+    bindings = tmp_path / "bindings"
+    bindings.mkdir(exist_ok=True)
+    (bindings / "qemu,ivshmem-flat.yaml").write_text(text, encoding="utf-8")
+    return bindings
+
+
+def _ivshmem_node(
+    label, addr, mmr_sz, shmem_addr, shmem_sz, reg_names='"mmr", "shmem"', irq="", extra=""
+):
+    parts = [
+        'compatible = "qemu,ivshmem-flat";',
+        f"reg = <{addr:#x} {mmr_sz}>, <{shmem_addr:#x} {shmem_sz}>;",
+        f"reg-names = {reg_names};",
+        *(x for x in (irq, extra) if x),
+    ]
+    return f"{label}: ivshmem@{addr:x} {{ {' '.join(parts)} }};"
+
+
+def _ivshmem_dual_vm_source(**kw):
+    def _iv_vm(vm_id, p, pcpu, mem_map, virt_map, iv_nodes):
+        return _vm(
+            vm_id,
+            vcpus=f"<&{p}_cpu0 &{pcpu}>",
+            boot_cpu=None,
+            memory=mem_map,
+            virtual=virt_map,
+            cpus_tb=62500000,
+            cpus=[_cpu(f"{p}_cpu0", 0)],
+            ram=[_ram(f"{p}_ram", 0x40000000, 0x200000)],
+            nodes=[
+                _gic(f"{p}_gic"),
+                _timer(f"{p}_timer", f"{p}_gic"),
+                *iv_nodes,
+            ],
+            chosen=f"config {{ zephyr,sram = &{p}_ram; }};",
+        )
+
+    vm0_iv = _ivshmem_node(
+        "vm0_ivshmem",
+        0x0A000000,
+        kw.get("vm0_mmr_size", "0x1000"),
+        0x50000000,
+        kw.get("vm0_shmem_size", "0x10000"),
+        kw.get("vm0_reg_names", '"mmr", "shmem"'),
+        kw.get("vm0_irq", "interrupt-parent = <&vm0_gic>; interrupts = <0 16 4 160>;"),
+        kw.get("vm0_extra", ""),
+    )
+    vm1_iv = _ivshmem_node(
+        "vm1_ivshmem",
+        0x0A000000,
+        "0x1000",
+        0x50000000,
+        kw.get("vm1_shmem_size", "0x10000"),
+        irq=kw.get("vm1_irq", "interrupt-parent = <&vm1_gic>; interrupts = <0 16 4 160>;"),
+        extra=kw.get("vm1_extra", ""),
+    )
+    return _host_dts(
+        cpus=[_cpu("cpu0", 0), _cpu("cpu1", 1), _cpu("cpu2", 2)],
+        memories=[
+            _rsvd("host_ram0", 0x48000000, 0x200000),
+            _rsvd("host_ram1", 0x49000000, 0x200000),
+            _rsvd("host_shm0", 0x64000000, 0x10000),
+            _rsvd("host_shm1", 0x64010000, 0x10000),
+        ],
+        host_nodes=[_gic(rdist_size=0x60000), _timer()],
+        vms=[
+            _iv_vm(
+                kw.get("vm0_id", 0),
+                "vm0",
+                "cpu1",
+                kw.get("vm0_mem_map", "<&vm0_ram &host_ram0>, <&vm0_ivshmem &host_shm0>"),
+                kw.get("vm0_virt_map", "<&vm0_gic &vm0_timer &vm0_ivshmem>"),
+                [*kw.get("vm0_extra_nodes", ()), vm0_iv],
+            ),
+            _iv_vm(
+                kw.get("vm1_id", 1),
+                "vm1",
+                "cpu2",
+                kw.get("vm1_mem_map", "<&vm1_ram &host_ram1>, <&vm1_ivshmem &host_shm0>"),
+                kw.get("vm1_virt_map", "<&vm1_gic &vm1_timer &vm1_ivshmem>"),
+                kw.get("vm1_nodes", [vm1_iv]),
+            ),
+        ],
+    )
+
+
+def _resolve_ivshmem(tmp_path, source, *, binding_text=_IVSHMEM_FLAT_BINDING):
+    bindings = _write_ivshmem_binding(tmp_path, binding_text)
+    return resolve(tmp_path, source, bindings=bindings)
+
+
+def test_ivshmem_flat_dual_vm_resources(tmp_path):
+    resolved = _resolve_ivshmem(tmp_path, _ivshmem_dual_vm_source())
+    assert len(resolved.vms) == 2
+
+    for vm in resolved.vms:
+        ivdev = next(dev for dev in vm.devices if dev.model == "qemu,ivshmem-flat")
+        assert (ivdev.path, ivdev.registers) == (
+            "/ivshmem@a000000",
+            (zvisorlib.Register(0x0A000000, 0x1000),),
+        )
+        assert (ivdev.irq, ivdev.priority, ivdev.irq_edge, ivdev.group_id) == (48, 160, True, 0)
+        shm = next(win for win in vm.memory if win.path == "/ivshmem@a000000")
+        assert (shm.gpa, shm.size, shm.boot, shm.permissions) == (0x50000000, 0x10000, False, "rw")
+
+    header = gen_defines.render_header(resolved)
+    assert "#define ZVISOR_GENERATED_IVSHMEM_FLAT_COUNT 2" in header
+    assert "#define ZVISOR_GENERATED_MAX_VIRQ_PER_VM 1" in header
+
+    vms_inc = render(resolved)
+    assert "ZVISOR_DT_VDEV_CONFIG(48, 160, true)" in vms_inc
+    assert (
+        'ZVISOR_DT_REGION_RAM("/ivshmem@a000000", 0x50000000, 0x64000000, 0x10000, '
+        "ZVISOR_REGION_PERM_READ | ZVISOR_REGION_PERM_WRITE, true)" in vms_inc
+    )
+    assert (
+        'ZVISOR_DT_REGION_MMIO_EMULATED(zvisor_vm_0, "/ivshmem@a000000", 0xa000000, 0x1000,'
+        in vms_inc
+    )
+
+    validate.validate_shared_vms(resolved, [0, 1])
+
+
+def test_ivshmem_flat_without_irq_and_multiple_groups(tmp_path):
+    source = _ivshmem_dual_vm_source(
+        vm0_irq="",
+        vm1_irq="",
+        vm0_mem_map="<&vm0_ram &host_ram0>, <&vm0_ivshmem &host_shm0>, <&vm0_ivshmem1 &host_shm1>",
+        vm0_virt_map="<&vm0_gic &vm0_timer &vm0_ivshmem &vm0_ivshmem1>",
+        vm0_extra_nodes=[_ivshmem_node("vm0_ivshmem1", 0x0A001000, "0x10", 0x50010000, "0x10000")],
+    )
+    resolved = _resolve_ivshmem(tmp_path, source)
+    devs = {d.path: d for d in resolved.vms[0].devices if d.model == "qemu,ivshmem-flat"}
+    assert len(devs) == 2
+    assert (
+        devs["/ivshmem@a000000"].irq,
+        devs["/ivshmem@a000000"].irq_edge,
+        devs["/ivshmem@a000000"].group_id,
+    ) == (None, False, 0)
+    assert (devs["/ivshmem@a001000"].group_id, devs["/ivshmem@a001000"].registers) == (
+        1,
+        (zvisorlib.Register(0x0A001000, 0x10),),
+    )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"vm0_reg_names": '"shmem", "mmr"'}, 'reg-names = "mmr", "shmem"'),
+        ({"vm0_mmr_size": "0x8"}, "at least 16 bytes"),
+        (
+            {"vm0_mem_map": "<&vm0_ram &host_ram0>"},
+            "both zephyr,zvisor-virtual and zephyr,zvisor-memory",
+        ),
+        (
+            {"vm0_virt_map": "<&vm0_gic &vm0_timer>"},
+            "both zephyr,zvisor-virtual and zephyr,zvisor-memory",
+        ),
+        ({"vm1_shmem_size": "0x8000"}, "must match exactly"),
+        ({"vm0_id": 0x10000}, "VM ID <= 0xffff"),
+        (
+            {"vm0_irq": "interrupt-parent = <&vm0_gic>; interrupts = <0 16 2 160>;"},
+            "must be edge-triggered",
+        ),
+    ],
+)
+def test_ivshmem_flat_validation_errors(tmp_path, kwargs, message):
+    with pytest.raises(zvisorlib.ZvisorError, match=message):
+        _resolve_ivshmem(tmp_path, _ivshmem_dual_vm_source(**kwargs))
+
+
+def test_ivshmem_flat_rejects_raw_shmem_overlap(tmp_path):
+    source = _ivshmem_dual_vm_source(
+        vm1_mem_map="<&vm1_ram &host_ram1>, <&vm1_raw_shm &host_shm0>",
+        vm1_virt_map="<&vm1_gic &vm1_timer>",
+        vm1_nodes=[_ram("vm1_raw_shm", 0x50000000, 0x1000)],
+    )
+    with pytest.raises(
+        zvisorlib.ZvisorError, match="qemu,ivshmem-flat memory cannot overlap non-ivshmem memory"
+    ):
+        _resolve_ivshmem(tmp_path, source)
+
+
+def _emulated_irq_source(cells):
+    node = (
+        'test_vdev: device@9000000 { compatible = "test,vdev"; reg = <0x9000000 0x1000>; '
+        f"interrupt-parent = <&guest_gic>; interrupts = <{cells}>; }};"
+    )
+    return arm_timer_source(virtual="<&guest_gic &guest_timer &test_vdev>", guest_nodes=[node])
+
+
+def _ivshmem_irq_source(cells):
+    return _ivshmem_dual_vm_source(
+        vm0_irq=f"interrupt-parent = <&vm0_gic>; interrupts = <{cells}>;"
+    )
+
+
+@pytest.mark.parametrize(("cells", "intid"), [("0 0 4 160", 32), ("0 31 4 160", 63)])
+def test_emulated_device_irq_accepts_spi_intid_bounds(tmp_path, cells, intid):
+    vdev_dir, ivshmem_dir = tmp_path / "vdev", tmp_path / "ivshmem"
+    vdev_dir.mkdir()
+    ivshmem_dir.mkdir()
+    vm = resolve(vdev_dir, _emulated_irq_source(cells)).vms[0]
+    assert next(dev for dev in vm.devices if dev.model == "test,vdev").irq == intid
+    vm = _resolve_ivshmem(ivshmem_dir, _ivshmem_irq_source(cells)).vms[0]
+    assert next(dev for dev in vm.devices if dev.model == "qemu,ivshmem-flat").irq == intid
+
+
+@pytest.mark.parametrize(("cells", "intid"), [("1 15 4 160", 31), ("0 32 4 160", 64)])
+def test_emulated_device_irq_rejects_intid_outside_spi_range(tmp_path, cells, intid):
+    vdev_dir, ivshmem_dir = tmp_path / "vdev", tmp_path / "ivshmem"
+    vdev_dir.mkdir()
+    ivshmem_dir.mkdir()
+    message = f"INTID {intid} must be an SPI in INTID range 32-63"
+    with pytest.raises(zvisorlib.ZvisorError, match=message):
+        resolve(vdev_dir, _emulated_irq_source(cells))
+    with pytest.raises(zvisorlib.ZvisorError, match=message):
+        _resolve_ivshmem(ivshmem_dir, _ivshmem_irq_source(cells))
+
+
+def test_emulated_device_irq_rejects_ppi_in_spi_intid_range(tmp_path):
+    vdev_dir, ivshmem_dir = tmp_path / "vdev", tmp_path / "ivshmem"
+    vdev_dir.mkdir()
+    ivshmem_dir.mkdir()
+    message = "GIC PPI 16 is outside PPI range 0-15"
+    with pytest.raises(zvisorlib.ZvisorError, match=message):
+        resolve(vdev_dir, _emulated_irq_source("1 16 4 160"))
+    with pytest.raises(zvisorlib.ZvisorError, match=message):
+        _resolve_ivshmem(ivshmem_dir, _ivshmem_irq_source("1 16 4 160"))
+
+
+def test_ivshmem_flat_rejects_multi_vector_without_binding_enum(tmp_path):
+    no_enum = _IVSHMEM_FLAT_BINDING.replace("    enum:\n      - 1\n", "")
+    with pytest.raises(zvisorlib.ZvisorError, match="num-vectors"):
+        _resolve_ivshmem(
+            tmp_path, _ivshmem_dual_vm_source(vm0_extra="num-vectors = <2>;"), binding_text=no_enum
+        )
+
+
 def test_split_dt_prunes_disabled_container_and_preserves_host_omit_if_no_ref(tmp_path):
     disabled_src = """/dts-v1/;
 / {
@@ -1535,3 +1791,38 @@ def test_guest_alias_unit_address_omission_and_json_schema_validation(tmp_path):
         bad_json.write_text(content, encoding="utf-8")
         with pytest.raises(zvisorlib.ZvisorError):
             zvisorlib.read_zvisor(bad_json)
+
+
+def test_validate_p26_and_ivshmem_constraints(tmp_path):
+    for sub in ("edge", "iv", "gicr", "pt_remap", "mem_overlap", "vtimer"):
+        (tmp_path / sub).mkdir()
+
+    # M59: edge-triggered bit combined with other flags is recognized for both vdev and ivshmem.
+    vm_edge = resolve(tmp_path / "edge", _emulated_irq_source("0 16 0x14 160")).vms[0]
+    assert next(dev for dev in vm_edge.devices if dev.model == "test,vdev").irq_edge is True
+    # M60: qemu,ivshmem-flat resolves using only the shared dts/bindings tree.
+    vm_iv = resolve(tmp_path / "iv", _ivshmem_irq_source("0 16 0x14 160")).vms[0]
+    assert next(dev for dev in vm_iv.devices if dev.model == "qemu,ivshmem-flat").irq_edge is True
+
+    # P26-M3: GICR window mismatch with vcpu_count * 0x20000 is rejected.
+    bad_gicr = arm_timer_source().replace("<0x80a0000 0x20000>", "<0x80a0000 0x40000>")
+    with pytest.raises(zvisorlib.ZvisorError, match="128 KiB per-vCPU GICR"):
+        resolve(tmp_path / "gicr", bad_gicr)
+
+    # P26-M4: passthrough IRQ remapping (guest_irq != host_irq) is rejected.
+    with pytest.raises(zvisorlib.ZvisorError, match="must match Host INTID"):
+        resolve(tmp_path / "pt_remap", passthrough_source(guest_irq=33, host_irq=32))
+
+    # P26-M5 / M63: reserved-memory overlapping active Host peripheral reg is rejected.
+    bad_mem = _ivshmem_dual_vm_source().replace(
+        "reg = <0x64000000 0x10000>;", "reg = <0x8000000 0x10000>;"
+    )
+    with pytest.raises(zvisorlib.ZvisorError, match="overlaps active Host device"):
+        resolve(tmp_path / "mem_overlap", bad_mem)
+
+    # P26-M7: virtual timer PPI differing from Host virtual timer PPI is rejected.
+    parts = arm_timer_source().split("<1 11 2 160>")
+    assert len(parts) == 3
+    bad_vtimer = parts[0] + "<1 11 2 160>" + parts[1] + "<1 12 2 160>" + parts[2]
+    with pytest.raises(zvisorlib.ZvisorError, match="virtual timer INTID"):
+        resolve(tmp_path / "vtimer", bad_vtimer)

@@ -8,6 +8,7 @@ from dataclasses import replace
 
 from devicetree import dtlib, edtlib
 from zvisorlib import (
+    IVSHMEM_FLAT_COMPAT,
     UINT32_MAX,
     VM_BOOT_CPU_PROP,
     VM_COMPAT,
@@ -139,7 +140,9 @@ def parse_resource_map(root: Node, vm_id: int, host_edt: edtlib.EDT) -> Resource
             raise all_nodes[ref.path].source.error(
                 "device cannot be both virtualized and passthrough"
             )
-        if ref.path in memory:
+        if ref.path in memory and IVSHMEM_FLAT_COMPAT not in all_nodes[ref.path].strings(
+            "compatible"
+        ):
             raise all_nodes[ref.path].source.error(
                 "memory backing and virtualization cannot describe the same node"
             )

@@ -198,6 +198,12 @@ def render_header(resolved: zvisorlib.Zvisor) -> str:
         (sum(1 for device in vm.devices if device.irq is not None) for vm in resolved.vms),
         default=0,
     )
+    ivshmem_flat_count = sum(
+        1
+        for vm in resolved.vms
+        for device in vm.devices
+        if device.model == zvisorlib.IVSHMEM_FLAT_COMPAT
+    )
     lines = [
         "/* SPDX-License-Identifier: Apache-2.0 */",
         "/* Generated from the Host devicetree; do not edit. */",
@@ -210,6 +216,7 @@ def render_header(resolved: zvisorlib.Zvisor) -> str:
         f"#define ZVISOR_GENERATED_MAX_VCPUS_PER_VM {max(vcpu_counts, default=0)}",
         f"#define ZVISOR_GENERATED_MAX_PASSTHROUGH_PER_VM {max_passthrough}",
         f"#define ZVISOR_GENERATED_MAX_VIRQ_PER_VM {max_virq}",
+        f"#define ZVISOR_GENERATED_IVSHMEM_FLAT_COUNT {ivshmem_flat_count}",
         "#define ZVISOR_GENERATED_VM_VCPU_COUNTS { " + vcpu_initializer + " }",
         "",
         "#endif /* ZEPHYR_ZVISOR_GENERATED_H_ */",

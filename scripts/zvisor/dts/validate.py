@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import pickle
 import sys
 from pathlib import Path
@@ -22,6 +23,8 @@ from extract import (  # noqa: E402
     parse_resource_map,
 )
 from zvisorlib import (  # noqa: E402
+    IVSHMEM_FLAT_COMPAT,
+    UINT16_MAX,
     UINT64_MAX,
     VCPU,
     VM,
@@ -55,6 +58,9 @@ from zvisorlib import (  # noqa: E402
 )
 
 _REGION_ALIGNMENT = 4096
+# The ARM64 backend injects emulated device interrupts as virtual SPIs below
+# GICV3_VIRT_IRQ_COUNT.
+_EMULATED_GIC_INTIDS = range(32, 64)
 _PASSTHROUGH_GIC_INTIDS = range(32, 1020)
 _PASSTHROUGH_GIC_MAX_SPIS = 64
 _GIC_IRQ_TYPE_LEVEL = 2
@@ -85,16 +91,39 @@ def validate_vm_windows(vm: VM) -> None:
                 )
 
 
-def validate_sharing(users: dict[str, list[MemoryWindow]]) -> None:
-    for source, windows in users.items():
-        for index, first in enumerate(windows):
-            for second in windows[index + 1 :]:
-                if (
-                    first.source_offset < second.source_offset + second.size
-                    and second.source_offset < first.source_offset + first.size
-                    and (first.boot or second.boot)
-                ):
+def _window_sharing_kind(vm: VM, window: MemoryWindow) -> str:
+    if window.boot:
+        return "boot"
+    if any(
+        device.model == IVSHMEM_FLAT_COMPAT and device.path == window.path for device in vm.devices
+    ):
+        return "ivshmem"
+    return "raw"
+
+
+def validate_sharing(vms: list[VM] | tuple[VM, ...], sources: dict[str, MemorySource]) -> None:
+    by_source: dict[str, list[tuple[int, int, str]]] = {}
+    for vm in vms:
+        for window in vm.memory:
+            hpa_base = sources[window.source].hpa + window.source_offset
+            by_source.setdefault(window.source, []).append(
+                (hpa_base, window.size, _window_sharing_kind(vm, window))
+            )
+    for source, entries in by_source.items():
+        ordered = sorted(entries)
+        for index, (first_base, first_size, first_kind) in enumerate(ordered):
+            for second_base, second_size, second_kind in ordered[index + 1 :]:
+                if second_base >= first_base + first_size:
+                    break
+                if first_kind == "boot" or second_kind == "boot":
                     raise ZvisorError(f"{source}: boot memory cannot be shared")
+                if first_kind == "ivshmem" or second_kind == "ivshmem":
+                    if first_kind != second_kind:
+                        raise ZvisorError(
+                            f"{source}: qemu,ivshmem-flat memory cannot overlap non-ivshmem memory"
+                        )
+                    if (first_base, first_size) != (second_base, second_size):
+                        raise ZvisorError("ivshmem-flat shared memory windows must match exactly")
 
 
 def validate_passthrough_host_ranges(
@@ -136,7 +165,6 @@ def _validate_vm_irqs(root: Node, devices: list[Device], passthrough: list[Passt
 def _validate_cross_vm(
     vms: list[VM] | tuple[VM, ...],
     sources: dict[str, MemorySource],
-    users: dict[str, list[MemoryWindow]],
 ) -> None:
     cpu_owner: dict[int, int] = {}
     for vm in vms:
@@ -163,7 +191,7 @@ def _validate_cross_vm(
 
     for vm in vms:
         validate_vm_windows(vm)
-    validate_sharing(users)
+    validate_sharing(vms, sources)
     validate_overlaps([(memory.hpa, memory.size, memory.path) for memory in sources.values()])
     validate_passthrough_host_ranges(vms, sources)
 
@@ -257,6 +285,14 @@ def _resolve_vcpus(
     return tuple(vcpus), tuple(cpu.pcpu for cpu in vcpus)
 
 
+def _require_emulated_gic_intid(node: Node, controller: Node, irq: int) -> None:
+    if is_arm_gic(controller.strings("compatible")) and irq not in _EMULATED_GIC_INTIDS:
+        raise node.source.error(
+            f"emulated device interrupt INTID {irq} must be an SPI in INTID range "
+            f"{_EMULATED_GIC_INTIDS.start}-{_EMULATED_GIC_INTIDS.stop - 1}"
+        )
+
+
 def _resolve_emulated_device(
     node: Node, nodes: dict[str, Node], vcpu_count: int, host_snapshot: HostSnapshot
 ) -> Device:
@@ -281,11 +317,16 @@ def _resolve_emulated_device(
         stride = node.number("redistributor-stride", 0)
         if stride not in (0, _GICV3_GICR_FRAME_SIZE):
             raise node.source.error("GICv3 redistributor-stride must be 0 or 0x20000")
-    irq, priority = None, 0xA0
+    irq, priority, irq_edge = None, 0xA0, False
     if regs:
         specifier = _guest_irq_specifier(node, nodes)
         if specifier is not None:
-            _, irq, _, priority = specifier
+            controller, irq, flags, priority = specifier
+            _require_emulated_gic_intid(node, controller, irq)
+            if is_arm_gic(controller.strings("compatible")):
+                irq_edge = bool(flags & _GIC_IRQ_TYPE_EDGE)
+            else:
+                irq_edge = model == IVSHMEM_FLAT_COMPAT
     else:
         timer_specs = interrupts(node, nodes)
         if "arm,armv8-timer" in compatibles and host_snapshot.vtimer_irq is not None:
@@ -306,7 +347,92 @@ def _resolve_emulated_device(
                     f"virtual timer INTID {vtimer_intid} differs from Host virtual timer "
                     f"INTID {host_snapshot.vtimer_irq}"
                 )
-    return Device(node.path, model, regs, irq=irq, priority=priority)
+    return Device(
+        node.path,
+        model,
+        regs,
+        irq=irq,
+        priority=priority,
+        irq_edge=irq_edge,
+    )
+
+
+def _resolve_ivshmem_flat(
+    vm_id: int,
+    node: Node,
+    nodes: dict[str, Node],
+    boot_path: str,
+    host_edt: edtlib.EDT,
+    host_snapshot: HostSnapshot,
+    mem_ref: NodeRef,
+) -> tuple[Device, MemoryWindow, MemorySource]:
+    if vm_id > UINT16_MAX:
+        raise node.source.error("qemu,ivshmem-flat requires VM ID <= 0xffff")
+    if node.path == boot_path:
+        raise node.source.error("qemu,ivshmem-flat cannot be boot memory")
+    regs = registers(node, nodes)
+    if len(regs) != 2 or node.strings("reg-names") != ("mmr", "shmem"):
+        raise node.source.error(
+            'qemu,ivshmem-flat requires reg-names = "mmr", "shmem" with two register windows'
+        )
+    if node.number("num-vectors", 1) != 1:
+        raise node.source.error("qemu,ivshmem-flat only supports num-vectors = <1>")
+    mmr, shmem = regs
+    if mmr.address % _REGION_ALIGNMENT or mmr.size < 0x10:
+        raise node.source.error(
+            "qemu,ivshmem-flat mmr window must be page aligned and at least 16 bytes"
+        )
+    window, source = _resolve_memory_window(
+        node,
+        nodes,
+        boot_path,
+        host_edt,
+        host_snapshot,
+        mem_ref,
+        reg=shmem,
+    )
+    irq, priority, irq_edge = None, 0xA0, False
+    specifier = _guest_irq_specifier(node, nodes)
+    if specifier is not None:
+        controller, irq, flags, priority = specifier
+        _require_emulated_gic_intid(node, controller, irq)
+        if is_arm_gic(controller.strings("compatible")) and (flags & _GIC_IRQ_TYPE_EDGE) == 0:
+            raise node.source.error("qemu,ivshmem-flat interrupt must be edge-triggered")
+        irq_edge = True
+    device = Device(
+        node.path,
+        IVSHMEM_FLAT_COMPAT,
+        (mmr,),
+        irq=irq,
+        priority=priority,
+        irq_edge=irq_edge,
+    )
+    return device, window, source
+
+
+def _assign_ivshmem_groups(vms: list[VM], sources: dict[str, MemorySource]) -> list[VM]:
+    backing_by_dev: dict[tuple[int, str], tuple[int, int]] = {}
+    for vm in vms:
+        mem_by_path = {window.path: window for window in vm.memory}
+        for device in vm.devices:
+            if device.model != IVSHMEM_FLAT_COMPAT:
+                continue
+            window = mem_by_path[device.path]
+            hpa_base = sources[window.source].hpa + window.source_offset
+            backing_by_dev[(vm.id, device.path)] = (hpa_base, window.size)
+    if not backing_by_dev:
+        return vms
+    group_ids = {key: idx for idx, key in enumerate(sorted(set(backing_by_dev.values())))}
+    updated: list[VM] = []
+    for vm in vms:
+        devices = tuple(
+            dataclasses.replace(device, group_id=group_ids[backing_by_dev[(vm.id, device.path)]])
+            if device.model == IVSHMEM_FLAT_COMPAT
+            else device
+            for device in vm.devices
+        )
+        updated.append(dataclasses.replace(vm, devices=devices))
+    return updated
 
 
 def _resolve_passthrough_irq(
@@ -464,9 +590,12 @@ def _resolve_memory_window(
     host_edt: edtlib.EDT,
     host_snapshot: HostSnapshot,
     reference: NodeRef,
+    *,
+    reg: Register | None = None,
 ) -> tuple[MemoryWindow, MemorySource]:
     if (
-        node.strings("device_type") != ("memory",)
+        reg is None
+        and node.strings("device_type") != ("memory",)
         and "mmio-sram" not in node.strings("compatible")
         and parent_node(node, nodes).path != "/reserved-memory"
     ):
@@ -505,10 +634,13 @@ def _resolve_memory_window(
             raise node.source.error(
                 f"Guest memory reservation overlaps active Host device {active_path}"
             )
-    regs = registers(node, nodes)
-    if len(regs) != 1 or regs[0].size > selected_size:
+    if reg is None:
+        regs = registers(node, nodes)
+        if len(regs) != 1 or regs[0].size > selected_size:
+            raise node.source.error("Guest memory window exceeds its Host source")
+        reg = regs[0]
+    elif reg.size > selected_size:
         raise node.source.error("Guest memory window exceeds its Host source")
-    reg = regs[0]
     boot = node.path == boot_path
     permissions = "rwx" if boot else "rw"
     if any(value % _REGION_ALIGNMENT for value in (selected_hpa, reg.address, reg.size)):
@@ -524,7 +656,6 @@ def _resolve_vm(
     host_edt: edtlib.EDT,
     host_snapshot: HostSnapshot,
     sources: dict[str, MemorySource],
-    users: dict[str, list[MemoryWindow]],
 ) -> VM:
     root = raw.root
     if (
@@ -577,6 +708,28 @@ def _resolve_vm(
             occupied.extend((reg.address, reg.size, node.path) for reg in item.registers)
             continue
 
+        is_ivshmem = IVSHMEM_FLAT_COMPAT in node.strings("compatible")
+        if is_ivshmem and (node.path in rmap.memory or node.path in rmap.virt_devices):
+            if node.path not in rmap.memory or node.path not in rmap.virt_devices:
+                raise node.source.error(
+                    "qemu,ivshmem-flat requires both zephyr,zvisor-virtual and zephyr,zvisor-memory"
+                )
+            device, window, source = _resolve_ivshmem_flat(
+                raw.id,
+                node,
+                nodes,
+                boot_path,
+                host_edt,
+                host_snapshot,
+                rmap.memory[node.path],
+            )
+            windows.append(window)
+            sources[source.path] = source
+            devices.append(device)
+            occupied.append((window.gpa, window.size, node.path))
+            occupied.extend((reg.address, reg.size, node.path) for reg in device.registers)
+            continue
+
         mapped_memory = False
         if node.path in rmap.memory:
             window, source = _resolve_memory_window(
@@ -589,7 +742,6 @@ def _resolve_vm(
             )
             windows.append(window)
             sources[source.path] = source
-            users.setdefault(source.path, []).append(window)
             occupied.append((window.gpa, window.size, node.path))
             mapped_memory = True
 
@@ -611,7 +763,8 @@ def _resolve_vm(
 
     if sum(window.boot for window in windows) != 1:
         raise root.source.error("config boot memory must reference a Host memory source")
-    if len({device.model for device in devices}) != len(devices):
+    single_models = [device.model for device in devices if device.model != IVSHMEM_FLAT_COMPAT]
+    if len(set(single_models)) != len(single_models):
         raise root.source.error("current backends support one instance of each emulated model")
     _validate_vm_irqs(root, devices, passthrough)
     validate_overlaps(occupied)
@@ -631,9 +784,9 @@ def resolve(vm_input: ZvisorInput, host_edt: edtlib.EDT) -> Zvisor:
         return Zvisor((), ())
     snapshot = build_host_snapshot(host_edt)
     sources: dict[str, MemorySource] = {}
-    users: dict[str, list[MemoryWindow]] = {}
-    vms = [_resolve_vm(raw, host_edt, snapshot, sources, users) for raw in vm_input.vms]
-    _validate_cross_vm(vms, sources, users)
+    vms = [_resolve_vm(raw, host_edt, snapshot, sources) for raw in vm_input.vms]
+    _validate_cross_vm(vms, sources)
+    vms = _assign_ivshmem_groups(vms, sources)
     return Zvisor(tuple(sources[path] for path in sorted(sources)), tuple(vms))
 
 
@@ -758,6 +911,10 @@ def _check_guest_device(
             regions is not None and regions.val != expected_regions
         ):
             raise ValueError(f"Guest GIC redistributor layout differs at {node.path}")
+    if IVSHMEM_FLAT_COMPAT in node.compats:
+        num_vectors = node.props.get("num-vectors")
+        if num_vectors is not None and num_vectors.val != 1:
+            raise ValueError(f"Guest {node.path} only supports num-vectors = <1>")
     if any(compat.startswith("arm,psci") for compat in node.compats):
         expected_method = assigned.strings("method")
         if expected_method:
