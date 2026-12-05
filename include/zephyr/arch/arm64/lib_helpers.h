@@ -78,6 +78,7 @@ MAKE_REG_HELPER(hcr_el2);
 MAKE_REG_HELPER(id_aa64pfr0_el1);
 MAKE_REG_HELPER(id_aa64pfr1_el1);
 MAKE_REG_HELPER(id_aa64mmfr0_el1);
+MAKE_REG_HELPER(id_aa64mmfr1_el1);
 MAKE_REG_HELPER(id_aa64isar0_el1);
 MAKE_REG_HELPER(id_aa64isar1_el1);
 MAKE_REG_HELPER(id_aa64isar2_el1);
@@ -89,6 +90,8 @@ MAKE_REG_HELPER(scr_el3);
 MAKE_REG_HELPER(tpidrro_el0);
 MAKE_REG_HELPER(tpidr_el1);
 MAKE_REG_HELPER(vmpidr_el2);
+MAKE_REG_HELPER(vtcr_el2);
+MAKE_REG_HELPER(vttbr_el2);
 MAKE_REG_HELPER(sp_el0);
 
 MAKE_REG_HELPER_EL123(actlr)

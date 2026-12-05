@@ -1,6 +1,23 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
 # SPDX-License-Identifier: Apache-2.0
 
+config ARM64_STAGE2
+	bool "ARM64 Stage-2 translation [EXPERIMENTAL]"
+	depends on ARM64_KERNEL_EL2
+	depends on ARM64_PAGE_SIZE_4KB
+	select EXPERIMENTAL
+	help
+	  Enable Stage-2 translation, which maps Guest intermediate physical
+	  addresses to Host physical addresses. Stage-2 tables isolate Guest
+	  memory from the Host and from other Guests.
+
+config ARM64_STAGE2_COHERENT_MEMORY
+	bool
+	help
+	  The platform guarantees that page-table memory is coherent with
+	  the hardware walker. Permit finalization when cache maintenance
+	  returns -ENOTSUP; other errors still prevent finalization.
+
 config ARM64_VTIMER
 	bool "Virtual ARM architectural timer state"
 	depends on ARM64

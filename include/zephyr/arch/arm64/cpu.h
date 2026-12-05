@@ -176,6 +176,13 @@
 
 /* Architecturally required translation-control fields for non-VHE EL2. */
 #define TCR_EL2_RES1		(BIT64(31) | BIT64(23))
+#define VTCR_EL2_RES1		BIT64(31)
+#define VTCR_EL2_VS		BIT64(19)
+
+/* ID_AA64MMFR1_EL1: AArch64 Memory Model Feature Register 1. */
+#define ID_AA64MMFR1_VMIDBITS_SHIFT	4U
+#define ID_AA64MMFR1_VMIDBITS_MASK	0xfU
+#define ID_AA64MMFR1_VMIDBITS_16	2U
 
 /* CNTHCTL_EL2: Counter-timer Hypervisor Control register */
 #define CNTHCTL_EL2_EL1PCTEN	BIT(0)	/* Enable EL1 access to physical counter */
