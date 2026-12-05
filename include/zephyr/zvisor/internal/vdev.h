@@ -77,6 +77,26 @@ struct zvisor_vdev_api {
 	void (*destroy)(void *instance);
 
 	/**
+	 * @brief Return whether the device has a pending interrupt.
+	 *
+	 * For level-triggered devices (@c irq_edge is false), returns the
+	 * current asserted level. For edge-triggered devices (@c irq_edge is
+	 * true), returning true consumes one latched event, which the
+	 * architecture backend latches as a pending virtual SPI.
+	 *
+	 * Devices whose interrupt state changes asynchronously outside a Guest
+	 * MMIO handler must notify the VM via zvisor_vm_wake() so the
+	 * architecture backend resamples pending interrupts before the next
+	 * Guest entry.
+	 *
+	 * @param instance Backend instance.
+	 *
+	 * @retval true The device has a pending interrupt.
+	 * @retval false The device has no pending interrupt.
+	 */
+	bool (*irq_pending)(void *instance);
+
+	/**
 	 * @brief Handle one Guest MMIO read.
 	 *
 	 * @param instance Backend instance.
@@ -153,6 +173,16 @@ int zvisor_vdev_registry_validate(void);
  * @{
  */
 
+/** Immutable virtual device configuration. */
+struct zvisor_vdev_config {
+	/** Guest interrupt, or 0 when the device has no interrupt. */
+	uint32_t irq;
+	/** Guest-visible interrupt priority. */
+	uint8_t irq_priority;
+	/** True when each irq_pending event latches one pending @c irq. */
+	bool irq_edge;
+};
+
 /** Mutable virtual device state. */
 struct zvisor_vdev_data {
 	/**
@@ -173,6 +203,8 @@ struct zvisor_vdev {
 	const char *name;
 	/** Native Guest compatible string. */
 	const char *compatible;
+	/** Immutable device configuration. */
+	const struct zvisor_vdev_config *config;
 	/** Mutable device state. */
 	struct zvisor_vdev_data *data;
 };
@@ -208,7 +240,8 @@ zvisor_vdev_api(const struct zvisor_vdev *vdev)
  *
  * @retval 0 Every device resolved or already bound to the same API.
  * @retval -EINVAL Invalid VM, device array, descriptor, or conflicting
- *         resolved API.
+ *         resolved API; or a device with irq != 0 whose backend has no
+ *         irq_pending handler.
  * @retval -ENODEV No backend matches a device compatible.
  */
 int zvisor_vdev_resolve_all(const struct zvisor_vm *vm);

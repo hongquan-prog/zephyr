@@ -95,12 +95,26 @@ struct arm64_vm_vgic {
 	bool active;
 };
 
+/** Per-VM emulated device IRQ sampling state. */
+struct arm64_vm_dev_irq {
+	/** Serializes device IRQ sampling and level commits between vCPUs. */
+	struct k_mutex lock;
+	/** Bitmask of pending resample and in-flight commit flags. */
+	atomic_t flags;
+	/** Cached device interrupt levels. */
+	uint64_t levels;
+	/** Whether at least one emulated device supplies an IRQ. */
+	bool has_irqs;
+};
+
 /** ARM64 state of one ZVisor VM. */
 struct zvisor_vm_arch {
 	/** Stage-2 translation context. */
 	struct arm64_stage2 stage2;
 	/** Virtual GIC state and synchronization. */
 	struct arm64_vm_vgic vgic;
+	/** Emulated device interrupt levels. */
+	struct arm64_vm_dev_irq dev_irq;
 };
 
 /** Per-vCPU Host timer used to wake an idle vCPU on virtual timer expiry. */

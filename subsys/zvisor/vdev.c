@@ -70,7 +70,8 @@ static int vdev_lookup_api(const struct zvisor_vdev *vdev,
 	const struct zvisor_vdev_api *api;
 	const struct zvisor_vdev_api *resolved;
 
-	if (vdev == NULL || vdev->data == NULL || !vdev_name_valid(vdev->compatible)) {
+	if (vdev == NULL || vdev->data == NULL || vdev->config == NULL ||
+	    !vdev_name_valid(vdev->compatible)) {
 		return -EINVAL;
 	}
 
@@ -128,9 +129,9 @@ int zvisor_vdev_resolve_all(const struct zvisor_vm *vm)
 	config = vm->config;
 
 	/*
-	 * Pass 1 checks every backend before any vdev->data->api is
-	 * published, so a failing device never leaves a partially resolved
-	 * VM observable to MMIO dispatch.
+	 * Pass 1 checks every backend and its interrupt support before any
+	 * vdev->data->api is published, so a failing device never leaves a
+	 * partially resolved VM observable to MMIO dispatch.
 	 */
 	for (size_t i = 0U; i < config->vdev_count; i++) {
 		const struct zvisor_vdev *vdev = &config->vdevs[i];
@@ -144,6 +145,13 @@ int zvisor_vdev_resolve_all(const struct zvisor_vm *vm)
 				vdev->compatible != NULL ? vdev->compatible : "<none>",
 				ret);
 			return ret;
+		}
+		if ((vdev->config->irq != 0U) && (api->irq_pending == NULL)) {
+			LOG_ERR("vm%" PRIu32 ": device %s (%s) missing irq_pending handler",
+				config->id,
+				vdev->name != NULL ? vdev->name : "<unnamed>",
+				vdev->compatible);
+			return -EINVAL;
 		}
 	}
 

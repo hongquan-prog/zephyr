@@ -536,6 +536,7 @@ static int vm_create_locked(const struct zvisor_vm *vm)
 		return ret;
 	}
 	zvisor_vm_state_set(vm, ZVISOR_VM_READY);
+	zvisor_arch_vm_dev_irq_notify(vm);
 	return 0;
 }
 

@@ -45,6 +45,8 @@ extern "C" {
 #define ZVISOR_STORAGE_MAX_VCPUS_PER_VM MAX(ZVISOR_GENERATED_MAX_VCPUS_PER_VM, 1)
 /** Maximum number of passthrough interrupts owned by any single VM. */
 #define ZVISOR_STORAGE_MAX_PASSTHROUGH_PER_VM MAX(ZVISOR_GENERATED_MAX_PASSTHROUGH_PER_VM, 1)
+/** Maximum number of virtual interrupts owned by any single VM. */
+#define ZVISOR_STORAGE_MAX_VIRQ_PER_VM MAX(ZVISOR_GENERATED_MAX_VIRQ_PER_VM, 1)
 
 /** @} */
 #endif /* CONFIG_ZVISOR */
@@ -288,6 +290,23 @@ int zvisor_arch_vm_reset(const struct zvisor_vm *vm);
  * @retval -EBUSY A virtual CPU or GIC interface is still resident.
  */
 int zvisor_arch_vm_destroy(const struct zvisor_vm *vm);
+
+/**
+ * @brief Request that the architecture resample the VM's emulated IRQ levels.
+ *
+ * Call after changing device state and before waking vCPUs. May be called
+ * from interrupt context.
+ *
+ * @param vm Target VM.
+ */
+#if defined(CONFIG_ZVISOR_ARM64)
+void zvisor_arch_vm_dev_irq_notify(const struct zvisor_vm *vm);
+#else
+static inline void zvisor_arch_vm_dev_irq_notify(const struct zvisor_vm *vm)
+{
+	ARG_UNUSED(vm);
+}
+#endif
 
 /** @} */
 

@@ -96,6 +96,15 @@ def emit_vm(
     if devices:
         _emit_variadic(
             lines,
+            f"ZVISOR_DT_VDEV_CONFIGS_DEFINE({vm_name},",
+            [
+                f"ZVISOR_DT_VDEV_CONFIG({device.irq or 0}, {device.priority}, "
+                f"{str(device.irq_edge).lower()})"
+                for device in devices
+            ],
+        )
+        _emit_variadic(
+            lines,
             f"ZVISOR_DT_VDEVS_DEFINE({vm_name}, {len(devices)},",
             [
                 f"ZVISOR_DT_VDEV_ENTRY({vm_name}, {c_string(device.path)},"
@@ -185,6 +194,10 @@ def render_header(resolved: zvisorlib.Zvisor) -> str:
     vcpu_counts = [len(vm.vcpus) for vm in resolved.vms]
     vcpu_initializer = ", ".join(map(str, vcpu_counts)) or "0"
     max_passthrough = max((len(vm.passthrough) for vm in resolved.vms), default=0)
+    max_virq = max(
+        (sum(1 for device in vm.devices if device.irq is not None) for vm in resolved.vms),
+        default=0,
+    )
     lines = [
         "/* SPDX-License-Identifier: Apache-2.0 */",
         "/* Generated from the Host devicetree; do not edit. */",
@@ -196,6 +209,7 @@ def render_header(resolved: zvisorlib.Zvisor) -> str:
         f"#define ZVISOR_GENERATED_VCPU_COUNT {sum(vcpu_counts)}",
         f"#define ZVISOR_GENERATED_MAX_VCPUS_PER_VM {max(vcpu_counts, default=0)}",
         f"#define ZVISOR_GENERATED_MAX_PASSTHROUGH_PER_VM {max_passthrough}",
+        f"#define ZVISOR_GENERATED_MAX_VIRQ_PER_VM {max_virq}",
         "#define ZVISOR_GENERATED_VM_VCPU_COUNTS { " + vcpu_initializer + " }",
         "",
         "#endif /* ZEPHYR_ZVISOR_GENERATED_H_ */",

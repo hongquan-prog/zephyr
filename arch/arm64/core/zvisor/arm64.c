@@ -48,6 +48,8 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_ARM64_VTIMER),
 	     "ZVisor ARM64 requires CONFIG_ARM64_VTIMER");
 BUILD_ASSERT(ZVISOR_GENERATED_MAX_VCPUS_PER_VM <= GICV3_VIRT_MAX_VCPUS,
 	     "VM vCPUs exceed GICV3_VIRT_MAX_VCPUS");
+BUILD_ASSERT(ZVISOR_GENERATED_MAX_VIRQ_PER_VM <= GICV3_VIRT_VIRTUAL_SPI_MAX,
+	     "VM emulated device IRQs exceed GICV3_VIRT_VIRTUAL_SPI_MAX");
 BUILD_ASSERT(ZVISOR_GENERATED_MAX_PASSTHROUGH_PER_VM <= GICV3_VIRT_MAX_OWNED_SPIS,
 	     "VM passthrough IRQs exceed GICV3_VIRT_MAX_OWNED_SPIS");
 
@@ -128,6 +130,11 @@ BUILD_ASSERT(DT_NODE_EXISTS(ARM64_GIC_V3_NODE) &&
 #define ARM64_CTR_DMINLINE_MASK GENMASK64(19, 16)
 #define ARM64_CTR_L1IP_MASK GENMASK64(15, 14)
 #define ARM64_CTR_L1IP_PIPT 3U
+
+enum arm64_dev_irq_flag {
+	ARM64_DEV_IRQ_FLAG_PENDING = 0,
+	ARM64_DEV_IRQ_FLAG_SYNCING = 1,
+};
 
 struct arm64_gic_cpu_state {
 	bool initialized;
@@ -299,7 +306,8 @@ static void arm64_wait_prepare(const struct zvisor_vcpu *vcpu, uint32_t index,
 	struct zvisor_vm_arch *arch = zvisor_arm64_vm_arch(vcpu->vm);
 
 	arm64_wake_timer_program(vcpu);
-	if (gicv3_virt_cpu_has_pending(&arch->vgic.state, index)) {
+	if ((arch->dev_irq.has_irqs && atomic_get(&arch->dev_irq.flags) != 0) ||
+	    gicv3_virt_cpu_has_pending(&arch->vgic.state, index)) {
 		*reason = ZVISOR_EXIT_IRQ;
 	}
 }
@@ -745,6 +753,121 @@ int zvisor_arch_ram_clear(uint64_t destination_hpa, size_t size)
 	return arm64_ram_fill(destination_hpa, NULL, size);
 }
 
+void zvisor_arch_vm_dev_irq_notify(const struct zvisor_vm *vm)
+{
+	k_spinlock_key_t key;
+
+	if (vm == NULL || vm->data == NULL) {
+		return;
+	}
+
+	/* VM creation binds and initializes the architecture state before READY. */
+	key = k_spin_lock(&vm->data->lock);
+	if (vm->data->state >= ZVISOR_VM_READY) {
+		struct zvisor_vm_arch *arch = zvisor_vm_arch_data_get(vm);
+
+		if (arch != NULL && arch->dev_irq.has_irqs) {
+			atomic_set_bit(&arch->dev_irq.flags,
+				       ARM64_DEV_IRQ_FLAG_PENDING);
+		}
+	}
+	k_spin_unlock(&vm->data->lock, key);
+}
+
+static int update_device_irqs(const struct zvisor_vm *vm,
+			      const struct zvisor_vcpu *current)
+{
+	struct zvisor_vm_arch *arch = zvisor_arm64_vm_arch(vm);
+	uint64_t configured = 0U;
+	uint64_t levels = 0U;
+	uint64_t latched = 0U;
+	uint64_t asserted;
+	int ret = 0;
+
+	if (!arch->dev_irq.has_irqs ||
+	    atomic_get(&arch->dev_irq.flags) == 0) {
+		return 0;
+	}
+	/*
+	 * Sampling and committing must be one transaction: two vCPUs that
+	 * interleave the two steps would publish levels in the wrong order.
+	 */
+	(void)k_mutex_lock(&arch->dev_irq.lock, K_FOREVER);
+	/*
+	 * Publish SYNCING before clearing PENDING in the same atomic word so
+	 * another vCPU never observes flags == 0 while levels are being
+	 * committed or a new notification races with completion.
+	 */
+	atomic_set_bit(&arch->dev_irq.flags, ARM64_DEV_IRQ_FLAG_SYNCING);
+	if (!atomic_test_and_clear_bit(&arch->dev_irq.flags,
+				       ARM64_DEV_IRQ_FLAG_PENDING)) {
+		goto out;
+	}
+	/* Devices may share a level: aggregate every source before updating. */
+	for (size_t i = 0U; i < vm->config->vdev_count; i++) {
+		const struct zvisor_vdev *vdev = &vm->config->vdevs[i];
+		const struct zvisor_vdev_api *api = zvisor_vdev_api(vdev);
+		uint32_t irq = vdev->config->irq;
+
+		if (irq == 0U) {
+			continue;
+		}
+		if (irq < ARM64_GIC_SPI_BASE || irq >= GICV3_VIRT_IRQ_COUNT) {
+			ret = -EINVAL;
+			goto out;
+		}
+		if (vdev->config->irq_edge) {
+			if (api->irq_pending(vdev->data->instance)) {
+				latched |= BIT64(irq);
+			}
+			continue;
+		}
+		configured |= BIT64(irq);
+		if (api->irq_pending(vdev->data->instance)) {
+			levels |= BIT64(irq);
+		}
+	}
+	for (uint32_t irq = ARM64_GIC_SPI_BASE; irq < GICV3_VIRT_IRQ_COUNT; irq++) {
+		if ((latched & BIT64(irq)) != 0U) {
+			/*
+			 * Latch the edge as pending: until the Guest writes
+			 * GICD_ICFGR the SPI is level-sensitive, and a level
+			 * pulse would be dropped on its falling half.
+			 */
+			ret = gicv3_virt_irq_set_pending(&arch->vgic.state, irq);
+			if (ret != 0) {
+				goto out;
+			}
+			continue;
+		}
+		if ((configured & BIT64(irq)) == 0U) {
+			continue;
+		}
+		ret = gicv3_virt_irq_set_level(&arch->vgic.state, irq,
+			(levels & BIT64(irq)) != 0U);
+		if (ret != 0) {
+			goto out;
+		}
+	}
+	asserted = (levels & ~arch->dev_irq.levels) | latched;
+
+	arch->dev_irq.levels = levels;
+	if (asserted != 0U) {
+		for (size_t i = 0U; i < vm->config->vcpu_count; i++) {
+			if (&vm->config->vcpus[i] != current) {
+				zvisor_vcpu_wake(&vm->config->vcpus[i]);
+			}
+		}
+	}
+out:
+	if (ret != 0) {
+		atomic_set_bit(&arch->dev_irq.flags, ARM64_DEV_IRQ_FLAG_PENDING);
+	}
+	atomic_clear_bit(&arch->dev_irq.flags, ARM64_DEV_IRQ_FLAG_SYNCING);
+	(void)k_mutex_unlock(&arch->dev_irq.lock);
+	return ret;
+}
+
 int zvisor_arch_cpu_phys_to_logical(uint64_t phys, unsigned int *cpu)
 {
 	return arch_cpu_phys_to_logical(phys, cpu);
@@ -899,14 +1022,17 @@ int zvisor_arch_vm_create(const struct zvisor_vm *vm)
 	const struct zvisor_vm_config *config = vm->config;
 	struct zvisor_vm_arch *arch = zvisor_arm64_vm_arch(vm);
 	struct gicv3_virt_spi_owner owners[ZVISOR_STORAGE_MAX_PASSTHROUGH_PER_VM];
+	struct gicv3_virt_vspi vspis[ZVISOR_STORAGE_MAX_VIRQ_PER_VM];
 	struct gicv3_virt_config vgic = {
 		.spis = owners,
+		.vspis = vspis,
 		.apply_physical = true,
 		.route_cb = zvisor_vgic_route_update,
 		.user_data = (void *)vm,
 	};
 	uint64_t affinities[ZVISOR_STORAGE_MAX_VCPUS_PER_VM];
 	uint64_t phys_affinities[ZVISOR_STORAGE_MAX_VCPUS_PER_VM];
+	size_t vspi_count = 0U;
 	uint32_t boot_cpu = 0U;
 	uint32_t maintenance_irq = (uint32_t)ARM64_GIC_MAINTENANCE_IRQ;
 	uint64_t timer_irq_mask = GENMASK64(63, 32) | GENMASK64(15, 0) |
@@ -918,6 +1044,7 @@ int zvisor_arch_vm_create(const struct zvisor_vm *vm)
 	}
 	__ASSERT_NO_MSG(config->passthrough_count <= ARRAY_SIZE(owners));
 	__ASSERT_NO_MSG(config->vcpu_count <= ARRAY_SIZE(phys_affinities));
+	arch->dev_irq.levels = 0U;
 	arch->vgic.active = false;
 	for (size_t i = 0U; i < config->vcpu_count; i++) {
 		const struct zvisor_vcpu *vcpu = &config->vcpus[i];
@@ -937,7 +1064,25 @@ int zvisor_arch_vm_create(const struct zvisor_vm *vm)
 		owners[i].guest_irq = irq->guest_irq;
 		owners[i].priority = irq->priority;
 	}
+	for (size_t i = 0U; i < config->vdev_count; i++) {
+		const struct zvisor_vdev *vdev = &config->vdevs[i];
+		uint32_t irq = vdev->config->irq;
+
+		if (irq == 0U) {
+			continue;
+		}
+		if (irq < ARM64_GIC_SPI_BASE || irq >= GICV3_VIRT_IRQ_COUNT) {
+			return -EINVAL;
+		}
+		__ASSERT_NO_MSG(vspi_count < ARRAY_SIZE(vspis));
+		vspis[vspi_count].intid = irq;
+		vspis[vspi_count].priority = vdev->config->irq_priority;
+		vspi_count++;
+	}
+	arch->dev_irq.has_irqs = vspi_count != 0U;
+	(void)atomic_set(&arch->dev_irq.flags, BIT(ARM64_DEV_IRQ_FLAG_PENDING));
 	vgic.spi_count = config->passthrough_count;
+	vgic.vspi_count = vspi_count;
 	vgic.phys_affinities = phys_affinities;
 	vgic.affinity_count = config->vcpu_count;
 
@@ -951,6 +1096,7 @@ int zvisor_arch_vm_create(const struct zvisor_vm *vm)
 		}
 	}
 	if (ret == 0) {
+		(void)k_mutex_init(&arch->dev_irq.lock);
 		(void)atomic_clear(&arch->vgic.sync_waiters);
 		arch->vgic.sync_owner = -1;
 		ret = gicv3_virt_init(&arch->vgic.state, arch->vgic.cpus,
@@ -959,6 +1105,9 @@ int zvisor_arch_vm_create(const struct zvisor_vm *vm)
 	}
 	if (ret == 0) {
 		ret = gicv3_virt_configure(&arch->vgic.state, &vgic, boot_cpu);
+	}
+	if (ret == 0) {
+		ret = update_device_irqs(vm, NULL);
 	}
 	if (ret == 0) {
 		ret = zvisor_vgic_start(vm);
@@ -1037,6 +1186,8 @@ int zvisor_arch_vm_reset(const struct zvisor_vm *vm)
 	if (ret != 0) {
 		return ret;
 	}
+	arch->dev_irq.levels = 0U;
+	(void)atomic_set(&arch->dev_irq.flags, BIT(ARM64_DEV_IRQ_FLAG_PENDING));
 	arch->vgic.sync_owner = -1;
 	(void)atomic_clear(&arch->vgic.sync_waiters);
 	for (size_t i = 0U; i < vm->config->vcpu_count; i++) {
@@ -1189,6 +1340,10 @@ int zvisor_arch_vcpu_run(const struct zvisor_vcpu *vcpu,
 			*reason = ZVISOR_EXIT_IRQ;
 			return 0;
 		}
+		ret = update_device_irqs(vm, vcpu);
+		if (ret != 0) {
+			return ret;
+		}
 		/*
 		 * Check with IRQs masked so a lifecycle IPI cannot be consumed
 		 * between the check and Guest entry.
@@ -1200,10 +1355,10 @@ int zvisor_arch_vcpu_run(const struct zvisor_vcpu *vcpu,
 			return 0;
 		}
 		if (zvisor_arch_vcpu_ipi_clear(vcpu) && ipi_retries < 2U) {
-			/* The IPI may have been consumed before the vGIC state
-			 * was sampled. Re-sample the pending state up to a
-			 * small bound so repeated cross-CPU wakeups cannot
-			 * starve Guest entry.
+			/* The IPI may have been consumed before the device and
+			 * vGIC state was sampled. Re-sample the pending state
+			 * up to a small bound so repeated cross-CPU wakeups
+			 * cannot starve Guest entry.
 			 */
 			ipi_retries++;
 			arch_irq_unlock(lock_key);
@@ -1333,6 +1488,10 @@ int zvisor_arch_vcpu_run(const struct zvisor_vcpu *vcpu,
 				return 0;
 			}
 			break;
+		}
+		if (vm_arch->dev_irq.has_irqs) {
+			atomic_set_bit(&vm_arch->dev_irq.flags,
+				       ARM64_DEV_IRQ_FLAG_PENDING);
 		}
 	}
 

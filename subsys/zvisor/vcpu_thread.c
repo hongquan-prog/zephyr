@@ -895,6 +895,7 @@ void zvisor_vm_wake(const struct zvisor_vm *vm)
 	if (vm == NULL || vm->config == NULL) {
 		return;
 	}
+	zvisor_arch_vm_dev_irq_notify(vm);
 	for (size_t i = 0U; i < vm->config->vcpu_count; i++) {
 		if (zvisor_vcpu_is_active(&vm->config->vcpus[i])) {
 			zvisor_vcpu_wake(&vm->config->vcpus[i]);

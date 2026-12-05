@@ -83,10 +83,23 @@ BUILD_ASSERT(ZVISOR_GENERATED_MAX_VCPUS_PER_VM <= CONFIG_MP_MAX_NUM_CPUS,
 		__VA_ARGS__                                                                        \
 	}
 
+#define ZVISOR_DT_VDEV_CONFIG(irq_val, prio_val, edge_val)                                         \
+	{                                                                                          \
+		.irq = (irq_val),                                                                  \
+		.irq_priority = (prio_val),                                                        \
+		.irq_edge = (edge_val),                                                            \
+	}
+
+#define ZVISOR_DT_VDEV_CONFIGS_DEFINE(vm_sym, ...)                                                 \
+	static const struct zvisor_vdev_config vm_sym##_vdev_configs[] = {                         \
+		__VA_ARGS__                                                                        \
+	}
+
 #define ZVISOR_DT_VDEV_ENTRY(vm_sym, path_str, compat_str, idx)                                    \
 	{                                                                                          \
 		.name = (path_str),                                                                \
 		.compatible = (compat_str),                                                        \
+		.config = &vm_sym##_vdev_configs[idx],                                             \
 		.data = &vm_sym##_vdev_data[idx],                                                  \
 	}
 

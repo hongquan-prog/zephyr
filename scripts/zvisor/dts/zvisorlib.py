@@ -184,6 +184,7 @@ class Device:
     registers: tuple[Register, ...]
     irq: int | None = None
     priority: int = 0xA0
+    irq_edge: bool = False
 
 
 @dataclass(frozen=True)

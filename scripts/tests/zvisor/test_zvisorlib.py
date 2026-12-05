@@ -8,6 +8,7 @@ import re
 import stat
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -994,6 +995,7 @@ def test_rejects_zvisor_compatible_as_passthrough_guest_hardware(tmp_path):
 def test_defines_emulated_device_windows(tmp_path):
     vms = render(resolve(tmp_path, arm_timer_source()))
     assert "ZVISOR_DT_VDEVS_DEFINE(zvisor_vm_0, 1," in vms
+    assert "ZVISOR_DT_VDEV_CONFIG(0, 160, false)" in vms
     assert (
         'ZVISOR_DT_VDEV_ENTRY(zvisor_vm_0, "/interrupt-controller@8000000", "arm,gic-v3", 0)' in vms
     )
@@ -1142,6 +1144,7 @@ def test_render_header_reports_per_vm_irq_maxima(tmp_path):
     for line in (
         "#define ZVISOR_GENERATED_MAX_VCPUS_PER_VM 1\n",
         "#define ZVISOR_GENERATED_MAX_PASSTHROUGH_PER_VM 1\n",
+        "#define ZVISOR_GENERATED_MAX_VIRQ_PER_VM 0\n",
     ):
         assert line in header
 
@@ -1219,7 +1222,16 @@ def _vm_root(tmp_path):
     return extract(tmp_path, arm_timer_source()).input.vms[0].root
 
 
-def test_render_header_reports_vcpu_and_passthrough_maxima(tmp_path):
+def test_render_header_reports_emulated_irq_and_vcpu_and_passthrough_maxima(tmp_path):
+    base = resolve(tmp_path, NATIVE_VM)
+    vm = base.vms[0]
+    devices = tuple(
+        zvisorlib.Device(f"/vdev{i}", "test,vdev", (), irq=32 + (i % 32)) for i in range(65)
+    )
+    assert "#define ZVISOR_GENERATED_MAX_VIRQ_PER_VM 65\n" in gen_defines.render_header(
+        replace(base, vms=(replace(vm, devices=devices),))
+    )
+
     def _pt_dts(count):
         return arm_timer_source(
             host_nodes=[
