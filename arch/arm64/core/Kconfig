@@ -353,6 +353,22 @@ config ARM64_SET_VMPIDR_EL2
 	  This register may already be set by bootloader at the EL2 stage, if
 	  not, Zephyr should set it.
 
+config ARM64_SET_CNTFRQ_EL0
+	bool "Set CNTFRQ_EL0 at the highest implemented exception level"
+	default y
+	help
+	  Program CNTFRQ_EL0 during reset when Zephyr runs at the highest
+	  implemented exception level. The frequency comes from the
+	  timebase-frequency property of the cpus/cpu@0 devicetree node, falling
+	  back to CONFIG_SYS_CLOCK_HW_CYCLES_PER_SEC when that property is
+	  absent; the write is skipped when neither gives a non-zero value.
+	  Disable this when Zephyr runs below the highest physically implemented
+	  exception level, for example as a virtual machine, and firmware or a
+	  hypervisor owns the system-wide counter frequency. With it disabled and
+	  CONFIG_TIMER_READS_ITS_FREQUENCY_AT_RUNTIME=y, firmware or a hypervisor
+	  must leave a valid non-zero CNTFRQ_EL0 behind, which the timer driver
+	  reads as the counter frequency.
+
 config ARM64_KERNEL_EL2_SUPPORTED
 	bool
 	help

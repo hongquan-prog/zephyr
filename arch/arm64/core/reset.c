@@ -54,7 +54,8 @@ void __weak z_arm64_el1_plat_init(void)
 void z_arm64_el_highest_init(void)
 {
 	/* Only the highest EL can set CNTFRQ_EL0: skip it when the rate is unknown */
-	if (is_el_highest_implemented() && (CNTFRQ_HZ != 0)) {
+	if (IS_ENABLED(CONFIG_ARM64_SET_CNTFRQ_EL0) && is_el_highest_implemented() &&
+	    (CNTFRQ_HZ != 0)) {
 		write_cntfrq_el0(CNTFRQ_HZ);
 	}
 
