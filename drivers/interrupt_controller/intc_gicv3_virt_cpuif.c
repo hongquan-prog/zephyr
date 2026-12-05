@@ -295,6 +295,16 @@ static void cpuif_release_resident(struct gicv3_cpuif_state *state)
 	state->resident_cpu = 0U;
 }
 
+static uint32_t min_bpr0(const struct gicv3_cpuif_state *state)
+{
+	return (state->pre_bits < 7U) ? (7U - state->pre_bits) : 0U;
+}
+
+static uint32_t min_bpr1(const struct gicv3_cpuif_state *state)
+{
+	return MIN(min_bpr0(state) + 1U, 7U);
+}
+
 int gicv3_cpuif_state_init(struct gicv3_cpuif_state *state,
 			   uint32_t maintenance_irq)
 {
@@ -337,9 +347,10 @@ int gicv3_cpuif_state_init(struct gicv3_cpuif_state *state,
 	 * vCPUs trap and emulate the common CPU interface registers.
 	 */
 	state->ich_hcr_el2 = ICH_HCR_EL2_EN_BIT;
-	state->ich_vmcr_el2 = ((uint64_t)GICV3_VIRT_IDLE_PRIORITY <<
-			       ICH_VMCR_EL2_VPMR_SHIFT) &
-			      ~ICH_VMCR_EL2_VEOIMODE;
+	state->ich_vmcr_el2 = FIELD_PREP(ICH_VMCR_EL2_VPMR_MASK,
+					 GICV3_VIRT_IDLE_PRIORITY & state->prio_mask) |
+			      FIELD_PREP(ICH_VMCR_EL2_VBPR0_MASK, min_bpr0(state)) |
+			      FIELD_PREP(ICH_VMCR_EL2_VBPR1_MASK, min_bpr1(state));
 	state->maintenance_irq = maintenance_irq;
 
 	return 0;
@@ -1060,6 +1071,208 @@ static uint8_t running_priority(const struct gicv3_cpuif_state *state)
 	return GICV3_VIRT_IDLE_PRIORITY;
 }
 
+int gicv3_virt_sysreg_read(struct gicv3_virt_state *gic, uint32_t cpu,
+			   enum gicv3_virt_sysreg reg, uint64_t *value)
+{
+	struct gicv3_state *gic_state;
+	struct gicv3_cpuif_state *state;
+	k_spinlock_key_t key;
+	int ret = 0;
+
+	if ((gic == NULL) || (value == NULL) ||
+	    ((size_t)cpu >= gicv3_data(gic)->cpu_count)) {
+		return -EINVAL;
+	}
+	gic_state = gicv3_data(gic);
+	state = &gicv3_cpu_data(gic_state, cpu)->cpuif;
+	key = k_spin_lock(&gic_state->lock);
+	if (state->resident) {
+		/*
+		 * The live CPU interface may already have changed ICC_PMR,
+		 * ICC_RPR and the active priorities.  A shadow read would return
+		 * stale values; the caller must save the vCPU first.
+		 */
+		k_spin_unlock(&gic_state->lock, key);
+		return -EBUSY;
+	}
+	switch (reg) {
+	case GICV3_VIRT_SYSREG_ICC_SRE:
+		*value = state->icc_sre_el1;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_CTLR:
+		/*
+		 * CBPR is the only writable control bit; it aliases
+		 * ICH_VMCR_EL2.VCBPR so the Guest observes the grouping mode
+		 * actually loaded into the hardware.
+		 */
+		*value = state->icc_ctlr_el1;
+		if ((state->ich_vmcr_el2 & ICH_VMCR_EL2_VCBPR) != 0ULL) {
+			*value |= ICC_CTLR_EL1_CBPR;
+		}
+		break;
+	case GICV3_VIRT_SYSREG_ICC_PMR:
+		*value = FIELD_GET(ICH_VMCR_EL2_VPMR_MASK,
+				   state->ich_vmcr_el2);
+		break;
+	case GICV3_VIRT_SYSREG_ICC_RPR:
+		*value = running_priority(state);
+		break;
+	case GICV3_VIRT_SYSREG_ICC_BPR0:
+		*value = FIELD_GET(ICH_VMCR_EL2_VBPR0_MASK,
+				   state->ich_vmcr_el2);
+		break;
+	case GICV3_VIRT_SYSREG_ICC_BPR1:
+		if ((state->ich_vmcr_el2 & ICH_VMCR_EL2_VCBPR) != 0ULL) {
+			uint32_t bpr0 = (uint32_t)FIELD_GET(
+				ICH_VMCR_EL2_VBPR0_MASK, state->ich_vmcr_el2);
+
+			/* With CBPR set, BPR1 is BPR0 + 1, clamped to 7. */
+			*value = MIN(bpr0 + 1U, 7U);
+		} else {
+			*value = FIELD_GET(ICH_VMCR_EL2_VBPR1_MASK,
+					   state->ich_vmcr_el2);
+		}
+		break;
+	case GICV3_VIRT_SYSREG_ICC_IGRPEN0:
+		*value = 0ULL;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_IGRPEN1:
+		*value = FIELD_GET(ICH_VMCR_EL2_VENG1,
+				   state->ich_vmcr_el2);
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP0R0:
+		*value = state->ich_ap0r_el2[0];
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP0R1:
+		*value = state->ich_ap0r_el2[1];
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP0R2:
+		*value = state->ich_ap0r_el2[2];
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP0R3:
+		*value = state->ich_ap0r_el2[3];
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP1R0:
+		*value = state->ich_ap1r_el2[0];
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP1R1:
+		*value = state->ich_ap1r_el2[1];
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP1R2:
+		*value = state->ich_ap1r_el2[2];
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP1R3:
+		*value = state->ich_ap1r_el2[3];
+		break;
+	case GICV3_VIRT_SYSREG_ICC_DIR:
+		*value = 0ULL;
+		break;
+	default:
+		ret = -EINVAL;
+		break;
+	}
+	k_spin_unlock(&gic_state->lock, key);
+	return ret;
+}
+
+int gicv3_virt_sysreg_write(struct gicv3_virt_state *gic, uint32_t cpu,
+			    enum gicv3_virt_sysreg reg, uint64_t value)
+{
+	struct gicv3_state *gic_state;
+	struct gicv3_cpuif_state *state;
+	k_spinlock_key_t key;
+	int ret = 0;
+
+	if ((gic == NULL) || ((size_t)cpu >= gicv3_data(gic)->cpu_count)) {
+		return -EINVAL;
+	}
+	gic_state = gicv3_data(gic);
+	state = &gicv3_cpu_data(gic_state, cpu)->cpuif;
+	key = k_spin_lock(&gic_state->lock);
+	if (state->resident) {
+		/* A standalone write would only update the shadow copy, which
+		 * the next save would overwrite with the live hardware value.
+		 */
+		k_spin_unlock(&gic_state->lock, key);
+		return -EBUSY;
+	}
+	switch (reg) {
+	case GICV3_VIRT_SYSREG_ICC_SRE:
+		state->icc_sre_el1 = (value & GICV3_VIRT_ICC_SRE_DEFAULT) |
+				     ICC_SRE_ELx_SRE_BIT;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_CTLR:
+		/*
+		 * EOImode and the capability fields are read-only.  CBPR is
+		 * kept in ICH_VMCR_EL2.VCBPR so write_guest() programs the
+		 * grouping mode the Guest selected.
+		 */
+		state->ich_vmcr_el2 &= ~ICH_VMCR_EL2_VCBPR;
+		if ((value & ICC_CTLR_EL1_CBPR) != 0ULL) {
+			state->ich_vmcr_el2 |= ICH_VMCR_EL2_VCBPR;
+		}
+		break;
+	case GICV3_VIRT_SYSREG_ICC_PMR:
+		state->ich_vmcr_el2 &= ~ICH_VMCR_EL2_VPMR_MASK;
+		state->ich_vmcr_el2 |=
+			FIELD_PREP(ICH_VMCR_EL2_VPMR_MASK, (uint8_t)value & state->prio_mask);
+		break;
+	case GICV3_VIRT_SYSREG_ICC_RPR:
+	case GICV3_VIRT_SYSREG_ICC_IGRPEN0:
+	case GICV3_VIRT_SYSREG_ICC_DIR:
+		/* Read-only or part of the fixed Group 0 profile. */
+		break;
+	case GICV3_VIRT_SYSREG_ICC_BPR0:
+		state->ich_vmcr_el2 &= ~ICH_VMCR_EL2_VBPR0_MASK;
+		state->ich_vmcr_el2 |=
+			FIELD_PREP(ICH_VMCR_EL2_VBPR0_MASK, CLAMP(value, min_bpr0(state), 7U));
+		break;
+	case GICV3_VIRT_SYSREG_ICC_BPR1:
+		/* BPR1 is WI while CBPR makes it alias BPR0 + 1. */
+		if ((state->ich_vmcr_el2 & ICH_VMCR_EL2_VCBPR) != 0ULL) {
+			break;
+		}
+		state->ich_vmcr_el2 &= ~ICH_VMCR_EL2_VBPR1_MASK;
+		state->ich_vmcr_el2 |=
+			FIELD_PREP(ICH_VMCR_EL2_VBPR1_MASK, CLAMP(value, min_bpr1(state), 7U));
+		break;
+	case GICV3_VIRT_SYSREG_ICC_IGRPEN1:
+		state->ich_vmcr_el2 &= ~ICH_VMCR_EL2_VENG1;
+		if ((value & 1ULL) != 0ULL) {
+			state->ich_vmcr_el2 |= ICH_VMCR_EL2_VENG1;
+		}
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP0R0:
+		state->ich_ap0r_el2[0] = value & 0xffffffffULL;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP0R1:
+		state->ich_ap0r_el2[1] = value & 0xffffffffULL;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP0R2:
+		state->ich_ap0r_el2[2] = value & 0xffffffffULL;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP0R3:
+		state->ich_ap0r_el2[3] = value & 0xffffffffULL;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP1R0:
+		state->ich_ap1r_el2[0] = value & 0xffffffffULL;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP1R1:
+		state->ich_ap1r_el2[1] = value & 0xffffffffULL;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP1R2:
+		state->ich_ap1r_el2[2] = value & 0xffffffffULL;
+		break;
+	case GICV3_VIRT_SYSREG_ICC_AP1R3:
+		state->ich_ap1r_el2[3] = value & 0xffffffffULL;
+		break;
+	default:
+		ret = -EINVAL;
+		break;
+	}
+	k_spin_unlock(&gic_state->lock, key);
+	return ret;
+}
 
 static uint8_t preemption_limit(const struct gicv3_cpuif_state *state)
 {

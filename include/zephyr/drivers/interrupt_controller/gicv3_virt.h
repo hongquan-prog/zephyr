@@ -332,6 +332,60 @@ bool gicv3_virt_gicd_mmio_write(struct gicv3_virt_state *gic,
 				   uint32_t offset, size_t size,
 				   uint64_t value);
 /** Emulated common CPU-interface register trapped by ICH_HCR_EL2.TC. */
+enum gicv3_virt_sysreg {
+	GICV3_VIRT_SYSREG_ICC_SRE,
+	GICV3_VIRT_SYSREG_ICC_CTLR,
+	GICV3_VIRT_SYSREG_ICC_PMR,
+	GICV3_VIRT_SYSREG_ICC_RPR,
+	GICV3_VIRT_SYSREG_ICC_BPR0,
+	GICV3_VIRT_SYSREG_ICC_BPR1,
+	GICV3_VIRT_SYSREG_ICC_IGRPEN0,
+	GICV3_VIRT_SYSREG_ICC_IGRPEN1,
+	GICV3_VIRT_SYSREG_ICC_AP0R0,
+	GICV3_VIRT_SYSREG_ICC_AP0R1,
+	GICV3_VIRT_SYSREG_ICC_AP0R2,
+	GICV3_VIRT_SYSREG_ICC_AP0R3,
+	GICV3_VIRT_SYSREG_ICC_AP1R0,
+	GICV3_VIRT_SYSREG_ICC_AP1R1,
+	GICV3_VIRT_SYSREG_ICC_AP1R2,
+	GICV3_VIRT_SYSREG_ICC_AP1R3,
+	GICV3_VIRT_SYSREG_ICC_DIR,
+};
+
+/**
+ * @brief Read an emulated common CPU-interface register.
+ *
+ * The value comes from the shadow CPU-interface state.  A resident vCPU keeps
+ * the authoritative values in hardware, so it must be saved before reading.
+ *
+ * @param gic Virtual GIC instance.
+ * @param cpu vCPU whose CPU-interface state is read.
+ * @param reg Register to read.
+ * @param value Receives the shadow register value.
+ *
+ * @retval 0 The read succeeded.
+ * @retval -EINVAL Invalid instance, vCPU or register.
+ * @retval -EBUSY The vCPU is resident, so the shadow copy is stale.
+ */
+int gicv3_virt_sysreg_read(struct gicv3_virt_state *gic, uint32_t cpu,
+			    enum gicv3_virt_sysreg reg, uint64_t *value);
+
+/**
+ * @brief Emulate a write to a common CPU-interface register.
+ *
+ * @param gic Virtual GIC instance.
+ * @param cpu vCPU whose CPU-interface state is written.
+ * @param reg Register to write.
+ * @param value Value to write.
+ *
+ * @retval 0 The write was accepted.
+ * @retval -EINVAL Invalid instance, vCPU or register.
+ * @retval -EBUSY The vCPU is resident, so a shadow write would be lost when
+ *         the live hardware state is saved.
+ */
+int gicv3_virt_sysreg_write(struct gicv3_virt_state *gic, uint32_t cpu,
+			     enum gicv3_virt_sysreg reg, uint64_t value);
+
 bool gicv3_virt_gicr_mmio_read(struct gicv3_virt_state *gic,
 				  uint32_t offset, size_t size,
 				  uint64_t *value);

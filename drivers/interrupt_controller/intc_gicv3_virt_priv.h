@@ -365,6 +365,33 @@ void gicv3_spi_physical_write_bits_locked(const struct gicv3_state *gic,
 					  uint32_t mask);
 uint32_t gicv3_spi_physical_read_bits_locked(const struct gicv3_state *gic,
 					     size_t word, uint32_t offset);
+#if defined(CONFIG_GIC_V3_VIRT_TEST_HOOKS)
+/**
+ * @brief Observe a physical distributor write.
+ *
+ * The default weak implementation does nothing.  Tests provide a strong
+ * definition to verify which distributor registers a path touches.
+ *
+ * @param offset Distributor register offset from GIC_DIST_BASE.
+ * @param value Value written to the register.
+ */
+void gicv3_dist_write_hook(uint32_t offset, uint32_t value);
+
+/**
+ * @brief Test hook: mark a vCPU as resident on a different PE.
+ *
+ * Production builds never call this. Tests use it to exercise the
+ * cross-PE visibility rules without a second physical CPU.
+ *
+ * @param gic Virtual GIC instance.
+ * @param cpu vCPU index.
+ * @param resident Whether the vCPU is resident.
+ * @param mpidr MPIDR of the PE that owns it.
+ */
+void gicv3_virt_test_set_residency(struct gicv3_virt_state *gic, uint32_t cpu,
+				   bool resident, uint64_t mpidr);
+
+#endif /* CONFIG_GIC_V3_VIRT_TEST_HOOKS */
 int32_t gicv3_affinity_to_vcpu_locked(const struct gicv3_state *gic,
 				      uint64_t route);
 uint64_t gicv3_affinity_to_irouter(uint64_t affinity);

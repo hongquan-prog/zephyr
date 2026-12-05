@@ -2,10 +2,19 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config GIC_V3_VIRT
-	bool "GICv3 virtual interrupt controller"
-	depends on ARM64 && GIC_V3
-	depends on !GIC_V3_ITS
+	bool "Virtual GICv3 [EXPERIMENTAL]"
+	depends on ARM64_KERNEL_EL2 && GIC_V3
+	select EXPERIMENTAL
 	help
-	  Software model of a GICv3 distributor and redistributors together with
-	  the ARM64 virtual CPU interface (ICH_*_EL2). Supports up to 64 vCPUs,
-	  the private SGI/PPI bank, and virtual or owned physical SPIs.
+	  Provide a shared distributor, per-vCPU redistributors and CPU
+	  interfaces, SGIs, PPIs, up to 64 guest-only virtual SPIs
+	  (GICV3_VIRT_VIRTUAL_SPI_MAX), and direct physical SPI ownership
+	  routing across INTIDs 32-1019.
+
+config GIC_V3_VIRT_TEST_HOOKS
+	bool "Expose virtual GICv3 test hooks"
+	depends on GIC_V3_VIRT
+	depends on ZTEST
+	help
+	  Expose internal physical distributor write hooks used by driver unit
+	  tests. Production builds must leave this disabled.
