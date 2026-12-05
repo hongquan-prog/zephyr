@@ -1,0 +1,21 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/delete-node/ &uart0;
+/delete-node/ &uartclk;
+
+&{/chosen} {
+	/delete-property/ zephyr,console;
+	/delete-property/ zephyr,shell-uart;
+};
+
+/ {
+	gpio@9030000 {
+		compatible = "arm,pl061";
+		reg = <0x0 0x09030000 0x0 0x00001000>;
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SPI 7 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+	};
+};
