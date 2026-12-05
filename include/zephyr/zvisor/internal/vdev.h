@@ -181,6 +181,8 @@ struct zvisor_vdev_config {
 	uint8_t irq_priority;
 	/** True when each irq_pending event latches one pending @c irq. */
 	bool irq_edge;
+	/** Cross-VM peer group identifier for shared virtual devices. */
+	uint32_t group_id;
 };
 
 /** Mutable virtual device state. */

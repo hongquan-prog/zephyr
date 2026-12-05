@@ -99,7 +99,7 @@ def emit_vm(
             f"ZVISOR_DT_VDEV_CONFIGS_DEFINE({vm_name},",
             [
                 f"ZVISOR_DT_VDEV_CONFIG({device.irq or 0}, {device.priority}, "
-                f"{str(device.irq_edge).lower()})"
+                f"{str(device.irq_edge).lower()}, {device.group_id}U)"
                 for device in devices
             ],
         )

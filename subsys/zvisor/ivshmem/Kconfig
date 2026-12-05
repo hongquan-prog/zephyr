@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config ZVISOR_IVSHMEM_FLAT
+	bool "QEMU ivshmem-flat virtual shared memory device"
+	default y
+	help
+	  Enable the qemu,ivshmem-flat virtual device backend, providing
+	  IVPOSITION peer identification and cross-VM DOORBELL interrupt
+	  signaling for Guest VMs sharing a reserved-memory window.
+
+if ZVISOR_IVSHMEM_FLAT
+
+parent-module = ZVISOR
+
+module = ZVISOR_IVSHMEM
+module-str = zvisor_ivshmem
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+endif # ZVISOR_IVSHMEM_FLAT

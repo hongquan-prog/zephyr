@@ -27,6 +27,9 @@ BUILD_ASSERT(((uint64_t)CONFIG_ZVISOR_REGION_ALIGNMENT > 0ULL) &&
 	     "CONFIG_ZVISOR_REGION_ALIGNMENT must be a power of two");
 BUILD_ASSERT(ZVISOR_GENERATED_MAX_VCPUS_PER_VM <= CONFIG_MP_MAX_NUM_CPUS,
 	     "VM vCPUs exceed CONFIG_MP_MAX_NUM_CPUS");
+BUILD_ASSERT((ZVISOR_GENERATED_IVSHMEM_FLAT_COUNT == 0) ||
+	     IS_ENABLED(CONFIG_ZVISOR_IVSHMEM_FLAT),
+	     "qemu,ivshmem-flat requires CONFIG_ZVISOR_IVSHMEM_FLAT");
 
 /*
  * VM, vCPU and storage helpers are private to the generated descriptors:
@@ -83,11 +86,12 @@ BUILD_ASSERT(ZVISOR_GENERATED_MAX_VCPUS_PER_VM <= CONFIG_MP_MAX_NUM_CPUS,
 		__VA_ARGS__                                                                        \
 	}
 
-#define ZVISOR_DT_VDEV_CONFIG(irq_val, prio_val, edge_val)                                         \
+#define ZVISOR_DT_VDEV_CONFIG(irq_val, prio_val, edge_val, group_val)                              \
 	{                                                                                          \
 		.irq = (irq_val),                                                                  \
 		.irq_priority = (prio_val),                                                        \
 		.irq_edge = (edge_val),                                                            \
+		.group_id = (group_val),                                                           \
 	}
 
 #define ZVISOR_DT_VDEV_CONFIGS_DEFINE(vm_sym, ...)                                                 \

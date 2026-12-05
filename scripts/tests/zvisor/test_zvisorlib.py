@@ -995,7 +995,7 @@ def test_rejects_zvisor_compatible_as_passthrough_guest_hardware(tmp_path):
 def test_defines_emulated_device_windows(tmp_path):
     vms = render(resolve(tmp_path, arm_timer_source()))
     assert "ZVISOR_DT_VDEVS_DEFINE(zvisor_vm_0, 1," in vms
-    assert "ZVISOR_DT_VDEV_CONFIG(0, 160, false)" in vms
+    assert "ZVISOR_DT_VDEV_CONFIG(0, 160, false, 0U)" in vms
     assert (
         'ZVISOR_DT_VDEV_ENTRY(zvisor_vm_0, "/interrupt-controller@8000000", "arm,gic-v3", 0)' in vms
     )
@@ -1548,7 +1548,7 @@ def test_ivshmem_flat_dual_vm_resources(tmp_path):
     assert "#define ZVISOR_GENERATED_MAX_VIRQ_PER_VM 1" in header
 
     vms_inc = render(resolved)
-    assert "ZVISOR_DT_VDEV_CONFIG(48, 160, true)" in vms_inc
+    assert "ZVISOR_DT_VDEV_CONFIG(48, 160, true, 0U)" in vms_inc
     assert (
         'ZVISOR_DT_REGION_RAM("/ivshmem@a000000", 0x50000000, 0x64000000, 0x10000, '
         "ZVISOR_REGION_PERM_READ | ZVISOR_REGION_PERM_WRITE, true)" in vms_inc
@@ -1581,6 +1581,9 @@ def test_ivshmem_flat_without_irq_and_multiple_groups(tmp_path):
         1,
         (zvisorlib.Register(0x0A001000, 0x10),),
     )
+    vms_inc = render(resolved)
+    assert "ZVISOR_DT_VDEV_CONFIG(0, 160, false, 0U)" in vms_inc
+    assert "ZVISOR_DT_VDEV_CONFIG(0, 160, false, 1U)" in vms_inc
 
 
 @pytest.mark.parametrize(
