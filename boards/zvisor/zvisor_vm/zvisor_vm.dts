@@ -1,0 +1,80 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/dts-v1/;
+
+#include <zephyr/dt-bindings/interrupt-controller/arm-gic.h>
+
+/ {
+	compatible = "zephyr,zvisor-vm-guest";
+	model = "ZVisor ARM64 Virtual Machine";
+	#address-cells = <2>;
+	#size-cells = <2>;
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,console = &uart0;
+		zephyr,shell-uart = &uart0;
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		timebase-frequency = <62500000>;
+
+		cpu@0 {
+			compatible = "arm,cortex-a53";
+			reg = <0>;
+			device_type = "cpu";
+			timebase-frequency = <62500000>;
+			enable-method = "psci";
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-0.2";
+		method = "hvc";
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+			     <GIC_PPI 14 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+			     <GIC_PPI 11 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+			     <GIC_PPI 10 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+	};
+
+	uartclk: uartclk {
+		compatible = "fixed-clock";
+		clock-frequency = <24000000>;
+		#clock-cells = <0>;
+	};
+
+	gic: interrupt-controller@8000000 {
+		compatible = "arm,gic-v3", "arm,gic";
+		reg = <0x0 0x08000000 0x0 0x00010000>,
+		      <0x0 0x080a0000 0x0 0x00020000>;
+		interrupt-controller;
+		#interrupt-cells = <4>;
+		#address-cells = <1>;
+	};
+
+	uart0: uart@9000000 {
+		compatible = "arm,pl011";
+		reg = <0x0 0x09000000 0x0 0x00001000>;
+		interrupt-parent = <&gic>;
+		interrupts = <GIC_SPI 1 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+		interrupt-names = "irq_0";
+		clocks = <&uartclk>;
+		current-speed = <115200>;
+	};
+
+	sram0: memory@40000000 {
+		compatible = "mmio-sram";
+		reg = <0x0 0x40000000 0x0 0x00200000>;
+		device_type = "memory";
+	};
+};

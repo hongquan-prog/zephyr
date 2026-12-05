@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+identifier: zvisor_vm
+name: ZVisor ARM64 Virtual Machine
+type: mcu
+arch: arm64
+toolchain:
+  - zephyr
+  - cross-compile
+ram: 2048
+supported:
+  - uart
+vendor: zephyr

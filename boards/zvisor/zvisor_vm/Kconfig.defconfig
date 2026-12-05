@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_ZVISOR_VM
+
+config BUILD_OUTPUT_BIN
+	default y
+
+# Secondary vCPUs start through PSCI CPU_ON
+configdefault PM_CPU_OPS
+	default y if SMP
+
+endif # BOARD_ZVISOR_VM
