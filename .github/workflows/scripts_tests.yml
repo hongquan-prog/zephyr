@@ -9,6 +9,11 @@ on:
       - main
       - v*-branch
     paths:
+      - 'boards/qemu/cortex_a53/**'
+      - 'boards/zvisor/zvisor_vm/**'
+      - 'cmake/modules/zvisor*.cmake'
+      - 'cmake/modules/zvisor_image.S.in'
+      - 'dts/bindings/zvisor/**'
       - 'scripts/build/**'
       - 'scripts/checkpatch.pl'
       - 'scripts/checkpatch/**'
@@ -16,18 +21,29 @@ on:
       - 'scripts/cmake/**'
       - 'scripts/coding_guidelines/**'
       - 'scripts/coredump/**'
+      - 'scripts/dts/gen_edt.py'
+      - 'scripts/dts/python-devicetree/**'
       - 'scripts/kconfig/**'
       - 'scripts/schemas/hardening-schema.yaml'
       - 'scripts/tests/build/test_gen_image_info.py'
       - 'scripts/tests/compliance/**'
       - 'scripts/tests/hardenconfig/**'
+      - 'scripts/tests/zvisor/**'
+      - 'scripts/zvisor/**'
       - 'samples/net/zperf/scripts/**'
+      - 'samples/subsys/zvisor/multi_vm/**'
+      - 'tests/subsys/zvisor/shmem/ivshmem_flat/**'
       - '.github/workflows/scripts_tests.yml'
   pull_request:
     branches:
       - main
       - v*-branch
     paths:
+      - 'boards/qemu/cortex_a53/**'
+      - 'boards/zvisor/zvisor_vm/**'
+      - 'cmake/modules/zvisor*.cmake'
+      - 'cmake/modules/zvisor_image.S.in'
+      - 'dts/bindings/zvisor/**'
       - 'scripts/build/**'
       - 'scripts/checkpatch.pl'
       - 'scripts/checkpatch/**'
@@ -35,12 +51,18 @@ on:
       - 'scripts/cmake/**'
       - 'scripts/coding_guidelines/**'
       - 'scripts/coredump/**'
+      - 'scripts/dts/gen_edt.py'
+      - 'scripts/dts/python-devicetree/**'
       - 'scripts/kconfig/**'
       - 'scripts/schemas/hardening-schema.yaml'
       - 'scripts/tests/build/test_gen_image_info.py'
       - 'scripts/tests/compliance/**'
       - 'scripts/tests/hardenconfig/**'
+      - 'scripts/tests/zvisor/**'
+      - 'scripts/zvisor/**'
       - 'samples/net/zperf/scripts/**'
+      - 'samples/subsys/zvisor/multi_vm/**'
+      - 'tests/subsys/zvisor/shmem/ivshmem_flat/**'
       - '.github/workflows/scripts_tests.yml'
 
 permissions:
@@ -100,4 +122,4 @@ jobs:
           pytest ./scripts/build ./scripts/checkpatch ./scripts/cmake ./scripts/coredump/tests \
               ./scripts/kconfig ./scripts/tests/hardenconfig ./samples/net/zperf/scripts \
               ./scripts/tests/build/test_gen_image_info.py ./scripts/tests/compliance \
-              ./scripts/coding_guidelines
+              ./scripts/coding_guidelines ./scripts/tests/zvisor
