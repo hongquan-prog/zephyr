@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+description: QEMU ivshmem-flat virtual shared memory device
+
+compatible: "qemu,ivshmem-flat"
+
+include: base.yaml
+
+properties:
+  reg:
+    required: true
+
+  reg-names:
+    required: true
+
+  interrupts:
+    type: array
+    description: Optional edge-triggered doorbell receive interrupt.
+
+  num-vectors:
+    type: int
+    default: 1
+    enum:
+      - 1
+    description: Number of doorbell interrupt vectors supported by the device.
