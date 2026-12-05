@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+description: ZVisor static virtual machine set
+
+compatible: "zephyr,zvisor"
+
+include: base.yaml
+
+properties:
+  "#address-cells":
+    const: 1
+    required: true
+
+  "#size-cells":
+    const: 0
+    required: true
