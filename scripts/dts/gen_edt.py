@@ -24,12 +24,25 @@ import argparse
 import os
 import pickle
 import sys
+from pathlib import Path
 from typing import NoReturn
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'python-devicetree', 'src'))
 
 import edtlib_logger
-from devicetree import edtlib
+from devicetree import dtlib, edtlib
+
+
+def _has_zvisor_container(dt: dtlib.DT) -> bool:
+    for node in dt.node_iter():
+        prop = node.props.get("compatible")
+        if (
+            prop is not None
+            and prop.type in (dtlib.Type.STRING, dtlib.Type.STRINGS)
+            and "zephyr,zvisor" in prop.to_strings()
+        ):
+            return True
+    return False
 
 
 def main():
@@ -42,6 +55,38 @@ def main():
         vendor_prefixes.update(edtlib.load_vendor_prefixes_txt(prefixes_file))
 
     try:
+        dt = dtlib.DT(args.dts, base_dir=args.workspace_dir)
+        if args.include_deps_out:
+            includes_path = Path(args.include_deps_out)
+            if dt.included_files:
+                includes_path.write_text("\n".join(dt.included_files) + "\n", encoding="utf-8")
+            else:
+                includes_path.unlink(missing_ok=True)
+
+        vm_input = None
+        zvisor_out = args.zvisor_out
+        unpruned_dts = zvisor_out.with_name("zephyr.zvisor.dts") if zvisor_out else None
+        if _has_zvisor_container(dt):
+            sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "zvisor", "dts"))
+            import split as zvisor_split
+            import validate
+            from zvisorlib import ZvisorError, write_zvisor
+
+            try:
+                vm_input = zvisor_split.split_dt(
+                    dt,
+                    args.bindings_dirs,
+                    unpruned_dts,
+                    warn_reg_unit_address_mismatch="-Wno-simple_bus_reg" not in args.dtc_flags,
+                    werror=args.edtlib_Werror,
+                    vendor_prefixes=vendor_prefixes,
+                )
+            except ZvisorError as e:
+                sys.exit(f"devicetree error: {e}")
+        elif zvisor_out:
+            zvisor_out.unlink(missing_ok=True)
+            unpruned_dts.unlink(missing_ok=True)
+
         edt = edtlib.EDT(
             args.dts,
             args.bindings_dirs,
@@ -53,8 +98,16 @@ def main():
             werror=args.edtlib_Werror,
             vendor_prefixes=vendor_prefixes,
             warn_bus_mismatch=args.warn_bus_mismatch,
+            dt=dt,
         )
-    except edtlib.EDTError as e:
+        if vm_input is not None:
+            try:
+                resolved = validate.resolve(vm_input, edt)
+                if zvisor_out:
+                    write_zvisor(resolved, zvisor_out)
+            except ZvisorError as e:
+                sys.exit(f"devicetree error: {e}")
+    except (dtlib.DTError, edtlib.EDTError) as e:
         sys.exit(f"devicetree error: {e}")
 
     # Save merged DTS source, as a debugging aid
@@ -109,6 +162,15 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="warn when devicetree nodes are on buses that "
         "don't match available binding expectations",
+    )
+    parser.add_argument(
+        "--zvisor-out",
+        type=Path,
+        help="path to write resolved ZVisor VM resources as JSON",
+    )
+    parser.add_argument(
+        "--include-deps-out",
+        help="path to write files opened via native /include/ directives",
     )
 
     return parser.parse_args()

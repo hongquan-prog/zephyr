@@ -116,6 +116,9 @@ set(DEVICETREE_BINDINGS_USED    ${PROJECT_BINARY_DIR}/dts_bindings_used.txt)
 # Generated build system internals.
 set(DTS_POST_CPP                ${PROJECT_BINARY_DIR}/zephyr.dts.pre)
 set(DTS_DEPS                    ${PROJECT_BINARY_DIR}/zephyr.dts.d)
+set(DTS_DTLIB_INCLUDES          ${PROJECT_BINARY_DIR}/zephyr.dts.includes)
+# ZVisor pre-EDT split script and intermediate output.
+set(ZVISOR_DTS_JSON             ${PROJECT_BINARY_DIR}/zvisor/zvisor.json)
 
 # This generates DT information needed by the Kconfig APIs.
 set(GEN_DRIVER_KCONFIG_SCRIPT   ${DT_SCRIPTS}/gen_driver_kconfig_dts.py)
@@ -277,9 +280,24 @@ function(dts_edt_pickle)
   else()
     set(dts_preprocessor ${CMAKE_C_COMPILER})
   endif()
+  set(preprocess_dts_files ${dts_files})
+  set(zvisor_variant_primary_dts)
+  set(zvisor_variant_dtlib_includes)
+  if(preprocess_dts_files)
+    list(GET preprocess_dts_files 0 primary_dts)
+    get_filename_component(primary_dts_name "${primary_dts}" NAME)
+    get_filename_component(primary_dts_dir "${primary_dts}" DIRECTORY)
+    if("${primary_dts_name}" STREQUAL "zephyr.dts" AND
+       EXISTS "${primary_dts_dir}/zvisor/zephyr.zvisor.dts")
+      list(REMOVE_AT preprocess_dts_files 0)
+      list(PREPEND preprocess_dts_files "${primary_dts_dir}/zvisor/zephyr.zvisor.dts")
+      set(zvisor_variant_primary_dts "${primary_dts_dir}/zvisor/zephyr.zvisor.dts")
+      set(zvisor_variant_dtlib_includes "${primary_dts_dir}/zephyr.dts.includes")
+    endif()
+  endif()
   zephyr_dt_preprocess(
     CPP ${dts_preprocessor}
-    SOURCE_FILES ${dts_files}
+    SOURCE_FILES ${preprocess_dts_files}
     OUT_FILE ${DTS_POST_CPP}
     DEPS_FILE ${DTS_DEPS}
     EXTRA_CPPFLAGS ${DTS_EXTRA_CPPFLAGS}
@@ -308,10 +326,20 @@ function(dts_edt_pickle)
   set_property(DIRECTORY APPEND PROPERTY
     CMAKE_CONFIGURE_DEPENDS
     ${DTS_INCLUDE_FILES}
+    ${zvisor_variant_primary_dts}
     ${GEN_EDT_SCRIPT}
     ${GEN_DEFINES_SCRIPT}
     ${GEN_DRIVER_KCONFIG_SCRIPT}
   )
+  if(zvisor_variant_dtlib_includes AND EXISTS "${zvisor_variant_dtlib_includes}")
+    file(STRINGS ${zvisor_variant_dtlib_includes} zvisor_variant_include_files)
+    if(zvisor_variant_include_files)
+      set_property(DIRECTORY APPEND PROPERTY
+        CMAKE_CONFIGURE_DEPENDS
+        ${zvisor_variant_include_files}
+      )
+    endif()
+  endif()
 
   #
   # Run GEN_EDT_SCRIPT.
@@ -327,6 +355,8 @@ function(dts_edt_pickle)
     --workspace-dir ${gen_edt_workspace_dir}
     --dts-out ${ZEPHYR_DTS}.new # for debugging and dtc
     --edt-pickle-out ${EDT_PICKLE}.new
+    --include-deps-out ${DTS_DTLIB_INCLUDES}
+    --zvisor-out ${ZVISOR_DTS_JSON}
     ${EXTRA_GEN_EDT_ARGS}
   )
 
@@ -335,6 +365,23 @@ function(dts_edt_pickle)
     WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
     COMMAND_ERROR_IS_FATAL ANY
   )
+  if(EXISTS "${DTS_DTLIB_INCLUDES}")
+    file(STRINGS ${DTS_DTLIB_INCLUDES} dtlib_include_files)
+    if(dtlib_include_files)
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${dtlib_include_files})
+    endif()
+  endif()
+  if(EXISTS "${ZVISOR_DTS_JSON}")
+    file(GLOB zvisor_bindings CONFIGURE_DEPENDS "${ZEPHYR_BASE}/dts/bindings/zvisor/*.yaml")
+    set_property(DIRECTORY APPEND PROPERTY
+      CMAKE_CONFIGURE_DEPENDS
+      ${ZEPHYR_BASE}/scripts/zvisor/dts/split.py
+      ${ZEPHYR_BASE}/scripts/zvisor/dts/validate.py
+      ${ZEPHYR_BASE}/scripts/zvisor/dts/extract.py
+      ${ZEPHYR_BASE}/scripts/zvisor/dts/zvisorlib.py
+      ${zvisor_bindings}
+    )
+  endif()
   file(COPY_FILE ${ZEPHYR_DTS}.new ${ZEPHYR_DTS} ONLY_IF_DIFFERENT)
   file(COPY_FILE ${EDT_PICKLE}.new ${EDT_PICKLE} ONLY_IF_DIFFERENT)
   file(REMOVE ${ZEPHYR_DTS}.new ${EDT_PICKLE}.new)
