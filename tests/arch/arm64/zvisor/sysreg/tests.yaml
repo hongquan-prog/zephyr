@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  arch.arm64.zvisor_sysreg:
+    tags: [arm64, zvisor]
+    platform_allow:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+    integration_platforms:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
