@@ -31,6 +31,9 @@
 #include <zephyr/sys/barrier.h>
 #include <zephyr/irq.h>
 #include "boot.h"
+#if defined(CONFIG_ARM64_VCPU)
+#include "zvisor/switch.h"
+#endif
 
 #define INV_MPID	UINT64_MAX
 
@@ -289,9 +292,47 @@ static void send_ipi(unsigned int ipi, uint32_t cpu_bitmap)
 	}
 }
 
+#if defined(CONFIG_ARM64_VCPU)
+static atomic_t el2_timer_cpu;
+static atomic_t el2_timer_handoff;
+
+void z_arm64_el2_timer_cpu_set(unsigned int cpu)
+{
+	(void)atomic_set(&el2_timer_cpu, (atomic_val_t)cpu);
+}
+
+unsigned int z_arm64_el2_timer_cpu_get(void)
+{
+	return (unsigned int)atomic_get(&el2_timer_cpu);
+}
+
+void z_arm64_el2_timer_handoff(void)
+{
+	(void)atomic_set(&el2_timer_handoff, 1);
+	barrier_dsync_fence_full();
+	send_ipi(SGI_SCHED_IPI, BIT(z_arm64_el2_timer_cpu_get()));
+}
+#endif
+
 void z_arm64_sched_ipi_handler(const void *unused)
 {
 	ARG_UNUSED(unused);
+
+#if defined(CONFIG_ARM64_VCPU)
+	if (arch_curr_cpu()->id == z_arm64_el2_timer_cpu_get() &&
+	    atomic_clear(&el2_timer_handoff) != 0) {
+		/*
+		 * A vCPU core masked its Host EL2 physical timer before entering
+		 * native WFI while holding an unmasked compare deadline. Fire
+		 * the local EL2 timer ISR on the timer CPU: the announcement
+		 * recomputes the earliest timeout from the shared queue and
+		 * programs it on this CPU.
+		 */
+		write_cnthp_cval_el2(0ULL);
+		write_cnthp_ctl_el2(CNTV_CTL_ENABLE_BIT);
+		barrier_isync_fence_full();
+	}
+#endif
 
 	z_sched_ipi();
 }

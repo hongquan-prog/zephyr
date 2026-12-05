@@ -238,12 +238,19 @@ SECTION_SUBSEC_FUNC(exc_vector_table,_vector_table_section,_vector_table)
 
 	/* Lower EL using AArch64 / Synchronous */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_sync_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 	b	z_arm64_sync_exc
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch64 / IRQ */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_irq_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 #ifdef CONFIG_GEN_SW_ISR_TABLE
 	b 	_isr_wrapper
@@ -251,32 +258,57 @@ SECTION_SUBSEC_FUNC(exc_vector_table,_vector_table_section,_vector_table)
 	b	z_irq_spurious
 #endif
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch64 / FIQ */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_fiq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch64 / SError */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_serror_exit
+#else
 	z_arm64_enter_exc x0, x1, el0
 	b	z_arm64_serror
 	.cfi_endproc
+#endif
 
 	/* Lower EL using AArch32 / Synchronous */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_sync_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / IRQ */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_irq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / FIQ */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_fiq_exit
+#else
 	b	.
+#endif
 
 	/* Lower EL using AArch32 / SError */
 	.align 7
+#ifdef CONFIG_ARM64_VCPU
+	b	arm64_vcpu_serror_exit
+#else
 	b	.
+#endif
 
 #if defined(CONFIG_DEBUG_COREDUMP_SMP_FREEZE_CPUS) && defined(CONFIG_EXTRA_EXCEPTION_INFO)
 /*

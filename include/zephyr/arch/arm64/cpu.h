@@ -126,6 +126,8 @@
 #define ID_AA64PFR0_FP_MASK	(0xf)
 #define ID_AA64PFR0_ADVSIMD_SHIFT	(20)
 #define ID_AA64PFR0_ADVSIMD_MASK	(0xf)
+#define ID_AA64PFR0_GIC_SHIFT		(24)
+#define ID_AA64PFR0_GIC_MASK		(0xf)
 #define ID_AA64PFR0_SVE_SHIFT	(32)
 #define ID_AA64PFR0_SVE_MASK	(0xf)
 #define ID_AA64PFR0_SEL2_SHIFT	(36)
@@ -165,10 +167,20 @@
 #define ZCR_EL3			S3_6_C1_C2_0
 
 #define HCR_VM_BIT		BIT(0)
+#define HCR_SWIO_BIT		BIT(1)
+#define HCR_PTW_BIT		BIT(2)
 #define HCR_FMO_BIT		BIT(3)
 #define HCR_IMO_BIT		BIT(4)
 #define HCR_AMO_BIT		BIT(5)
+#define HCR_TWI_BIT		BIT(13)
+#define HCR_TWE_BIT		BIT(14)
+#define HCR_TID3_BIT		BIT(18)
+#define HCR_TSC_BIT		BIT(19)
+#define HCR_TIDCP_BIT		BIT(20)
+#define HCR_TACR_BIT		BIT(21)
+#define HCR_TSW_BIT		BIT(22)
 #define HCR_TGE_BIT		BIT(27)
+#define HCR_HCD_BIT		BIT(29)
 #define HCR_RW_BIT		BIT(31)
 #define HCR_E2H_BIT		BIT64(34)
 #define HCR_APK_BIT		BIT(40)	/* Trap pointer authentication key registers */
@@ -178,6 +190,22 @@
 #define TCR_EL2_RES1		(BIT64(31) | BIT64(23))
 #define VTCR_EL2_RES1		BIT64(31)
 #define VTCR_EL2_VS		BIT64(19)
+
+/* MDCR_EL2: Monitor Debug Configuration Register (EL2). */
+#define MDCR_EL2_HPMN_MASK	GENMASK64(4, 0)
+#define MDCR_EL2_TPMCR_BIT	BIT(5)
+#define MDCR_EL2_TPM_BIT	BIT(6)
+#define MDCR_EL2_HPME_BIT	BIT(7)
+#define MDCR_EL2_TDE_BIT	BIT(8)
+#define MDCR_EL2_TDA_BIT	BIT(9)
+#define MDCR_EL2_TDOSA_BIT	BIT(10)
+#define MDCR_EL2_TDRA_BIT	BIT(11)
+#define MDCR_EL2_E2PB_MASK	GENMASK64(13, 12)
+#define MDCR_EL2_TPMS_BIT	BIT(14)
+#define MDCR_EL2_TTRF_BIT	BIT(19)
+#define MDCR_EL2_E2TB_MASK	GENMASK64(25, 24)
+#define MDCR_EL2_TDCC_BIT	BIT(27)
+#define MDCR_EL2_MTPME_BIT	BIT(28)
 
 /* ID_AA64MMFR1_EL1: AArch64 Memory Model Feature Register 1. */
 #define ID_AA64MMFR1_VMIDBITS_SHIFT	4U
@@ -271,6 +299,8 @@
 #define ICH_HCR_EL2_LRENPIE_BIT	BIT(2)
 #define ICH_HCR_EL2_NPIE_BIT	BIT(3)
 #define ICH_HCR_EL2_TC_BIT	BIT(10)
+#define ICH_HCR_EL2_TALL0_BIT	BIT(11)
+#define ICH_HCR_EL2_TALL1_BIT	BIT(12)
 #define ICH_MISR_EL2_LRENP	BIT(2)
 #define ICH_MISR_EL2_NP		BIT(3)
 #define ICH_VTR_EL2_LISTREGS_MASK GENMASK(4, 0)
