@@ -63,7 +63,7 @@ config ZVISOR_SYS_INIT_PRIORITY
 	range 0 999
 	help
 	  Priority of ZVisor initialization at the SMP initialization level,
-	  after secondary CPUs start. The default runs after
+	  after secondary CPUs start. The default runs after shell backends and
 	  application drivers. Application setup needed before VMs start must use
 	  a lower priority.
 
@@ -99,5 +99,7 @@ config ZVISOR_VCPU_STOP_TIMEOUT_MS
 	range 1 60000
 	help
 	  Set how long lifecycle stop waits for Guest execution to return.
+
+rsource "shell/Kconfig"
 
 endif # ZVISOR

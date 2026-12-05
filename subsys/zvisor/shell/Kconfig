@@ -1,0 +1,29 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig ZVISOR_SHELL
+	bool "ZVisor management shell commands"
+	depends on SHELL
+	help
+	  Enable VM lifecycle and diagnostic commands.
+
+if ZVISOR_SHELL
+
+config ZVISOR_SHELL_THREAD_CPU
+	int "Logical CPU for the ZVisor UART shell thread"
+	depends on SHELL_BACKEND_SERIAL
+	default -1
+	range -1 63
+	help
+	  Bind the existing UART shell thread to this logical CPU. The
+	  selected CPU must be below MP_MAX_NUM_CPUS. A value of -1 keeps
+	  its default affinity. This applies to all commands handled by
+	  that shell instance and does not reserve the CPU for the Host.
+
+parent-module = ZVISOR
+
+module = ZVISOR_SHELL_AFFINITY
+module-str = zvisor_shell_affinity
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+endif # ZVISOR_SHELL

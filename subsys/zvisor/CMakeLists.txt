@@ -42,3 +42,5 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${zvisor_generator}"
   "${ZEPHYR_BASE}/scripts/zvisor/dts/zvisorlib.py"
 )
+
+add_subdirectory_ifdef(CONFIG_ZVISOR_SHELL shell)
