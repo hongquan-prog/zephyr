@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  subsys.zvisor.shmem.ivshmem_flat:
+    sysbuild: true
+    tags:
+      - arm64
+      - qemu
+      - zvisor
+    platform_allow:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+    integration_platforms:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2

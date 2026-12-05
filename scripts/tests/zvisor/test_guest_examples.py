@@ -18,6 +18,7 @@ import validate  # noqa: E402
 import zvisorlib  # noqa: E402
 from devicetree import edtlib  # noqa: E402
 
+IVSHMEM = REPO / "tests/subsys/zvisor/shmem/ivshmem_flat"
 MULTI_VM = REPO / "samples/subsys/zvisor/multi_vm"
 
 
@@ -86,6 +87,12 @@ def example(tmp_path, app, guest_changes="", host_changes=""):
 @pytest.mark.parametrize(
     ("app", "changes", "error"),
     [
+        pytest.param(
+            IVSHMEM,
+            '&{/ivshmem@a000000} { reg-names = "shmem", "mmr"; };',
+            "reg-names",
+            id="swapped-register-names",
+        ),
         pytest.param(
             MULTI_VM,
             "/delete-node/ &{/cpus/cpu@1}; &{/cpus/cpu@0} { reg = <0 1>; };",

@@ -1,0 +1,174 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/interrupt-controller/arm-gic.h>
+
+/* Reserve the final 16 MiB of QEMU RAM for statically assigned Guest memory. */
+&sram0 {
+	reg = <0x0 0x40000000 0x0 0x07000000>;
+};
+
+&{/cpus} {
+	cpu@2 {
+		compatible = "arm,cortex-a53";
+		reg = <2>;
+		device_type = "cpu";
+		i-cache-line-size = <64>;
+		d-cache-line-size = <64>;
+	};
+};
+
+/ {
+	reserved-memory {
+		ranges;
+		#address-cells = <2>;
+		#size-cells = <2>;
+
+		host_vm0_ram: memory@47000000 {
+			reg = <0x0 0x47000000 0x0 0x00200000>;
+			no-map;
+		};
+
+		host_vm1_ram: memory@47200000 {
+			reg = <0x0 0x47200000 0x0 0x00200000>;
+			no-map;
+		};
+
+		host_shm0: memory@47400000 {
+			reg = <0x0 0x47400000 0x0 0x00010000>;
+			no-map;
+		};
+	};
+
+	zvisor {
+		compatible = "zephyr,zvisor";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		vm0: vm@0 {
+			compatible = "zephyr,zvisor-vm";
+			reg = <0>;
+			#address-cells = <2>;
+			#size-cells = <2>;
+			zephyr,zvisor-vcpus = <&vm0_cpu0 &{/cpus/cpu@1}>;
+			zephyr,zvisor-boot-cpu = <0>;
+			zephyr,zvisor-memory = <&vm0_ram &host_vm0_ram>,
+					       <&vm0_ivshmem &host_shm0>;
+			zephyr,zvisor-virtual = <&vm0_gic &vm0_timer &vm0_ivshmem>;
+
+			config {
+				zephyr,sram = <&vm0_ram>;
+			};
+
+			cpus {
+				#address-cells = <1>;
+				#size-cells = <0>;
+				timebase-frequency = <62500000>;
+
+				vm0_cpu0: cpu@0 {
+					compatible = "arm,cortex-a53";
+					reg = <0>;
+					device_type = "cpu";
+					timebase-frequency = <62500000>;
+				};
+			};
+
+			vm0_timer: timer {
+				compatible = "arm,armv8-timer";
+				interrupt-parent = <&vm0_gic>;
+				interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+					     <GIC_PPI 14 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+					     <GIC_PPI 11 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+					     <GIC_PPI 10 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+			};
+
+			vm0_gic: interrupt-controller@8000000 {
+				compatible = "arm,gic-v3", "arm,gic";
+				reg = <0x0 0x08000000 0x0 0x00010000>,
+				      <0x0 0x080a0000 0x0 0x00020000>;
+				interrupt-controller;
+				#interrupt-cells = <4>;
+				#address-cells = <1>;
+			};
+
+			vm0_ivshmem: ivshmem@a000000 {
+				compatible = "qemu,ivshmem-flat";
+				reg = <0x0 0x0a000000 0x0 0x00001000>,
+				      <0x0 0x50000000 0x0 0x00010000>;
+				reg-names = "mmr", "shmem";
+				interrupt-parent = <&vm0_gic>;
+				interrupts = <GIC_SPI 16 IRQ_TYPE_EDGE IRQ_DEFAULT_PRIORITY>;
+			};
+
+			vm0_ram: memory@40000000 {
+				compatible = "mmio-sram";
+				reg = <0x0 0x40000000 0x0 0x00200000>;
+				device_type = "memory";
+			};
+		};
+
+		vm1: vm@1 {
+			compatible = "zephyr,zvisor-vm";
+			reg = <1>;
+			#address-cells = <2>;
+			#size-cells = <2>;
+			zephyr,zvisor-vcpus = <&vm1_cpu0 &{/cpus/cpu@2}>;
+			zephyr,zvisor-boot-cpu = <0>;
+			zephyr,zvisor-memory = <&vm1_ram &host_vm1_ram>,
+					       <&vm1_ivshmem &host_shm0>;
+			zephyr,zvisor-virtual = <&vm1_gic &vm1_timer &vm1_ivshmem>;
+
+			config {
+				zephyr,sram = <&vm1_ram>;
+			};
+
+			cpus {
+				#address-cells = <1>;
+				#size-cells = <0>;
+				timebase-frequency = <62500000>;
+
+				vm1_cpu0: cpu@0 {
+					compatible = "arm,cortex-a53";
+					reg = <0>;
+					device_type = "cpu";
+					timebase-frequency = <62500000>;
+				};
+			};
+
+			vm1_timer: timer {
+				compatible = "arm,armv8-timer";
+				interrupt-parent = <&vm1_gic>;
+				interrupts = <GIC_PPI 13 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+					     <GIC_PPI 14 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+					     <GIC_PPI 11 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+					     <GIC_PPI 10 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+			};
+
+			vm1_gic: interrupt-controller@8000000 {
+				compatible = "arm,gic-v3", "arm,gic";
+				reg = <0x0 0x08000000 0x0 0x00010000>,
+				      <0x0 0x080a0000 0x0 0x00020000>;
+				interrupt-controller;
+				#interrupt-cells = <4>;
+				#address-cells = <1>;
+			};
+
+			vm1_ivshmem: ivshmem@a000000 {
+				compatible = "qemu,ivshmem-flat";
+				reg = <0x0 0x0a000000 0x0 0x00001000>,
+				      <0x0 0x50000000 0x0 0x00010000>;
+				reg-names = "mmr", "shmem";
+				interrupt-parent = <&vm1_gic>;
+				interrupts = <GIC_SPI 16 IRQ_TYPE_EDGE IRQ_DEFAULT_PRIORITY>;
+			};
+
+			vm1_ram: memory@40000000 {
+				compatible = "mmio-sram";
+				reg = <0x0 0x40000000 0x0 0x00200000>;
+				device_type = "memory";
+			};
+		};
+	};
+};
