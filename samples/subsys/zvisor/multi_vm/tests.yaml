@@ -1,0 +1,54 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: ZVisor Multi-VM All-CPU Assignment
+common:
+  sysbuild: true
+  platform_allow:
+    - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+  integration_platforms:
+    - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+  tags: [arm64, qemu, zvisor]
+  harness: console
+tests:
+  sample.subsys.zvisor.multi_vm:
+    harness_config:
+      type: multi_line
+      ordered: false
+      regex:
+        - "Host CPU mask: 0x0"
+        - "VM0: ZVisor Guest ready: 2 CPUs"
+        - "VM1: ZVisor Guest ready: 2 CPUs"
+        - "ZVisor SMP sample ready: 2 VMs, 4 vCPUs"
+  sample.subsys.zvisor.multi_vm.manual:
+    extra_configs:
+      - CONFIG_ZVISOR_AUTO_START=n
+      - CONFIG_ZVISOR_VCPU_THREAD_PRIORITY=0
+    harness_config:
+      type: multi_line
+      regex:
+        - "Host CPU mask: 0x0"
+        - "ZVisor SMP sample ready: 2 VMs, 4 vCPUs"
+  sample.subsys.zvisor.multi_vm.host_cpu1:
+    extra_args:
+      - multi_vm_EXTRA_DTC_OVERLAY_FILE="boards/host_cpu1.overlay"
+    extra_configs:
+      - CONFIG_MP_MAX_NUM_CPUS=5
+      - CONFIG_ZVISOR_ARM64_NATIVE_WFI=y
+    harness_config:
+      type: multi_line
+      regex:
+        - "Host CPU mask: 0x2"
+        - "ZVisor SMP sample ready: 2 VMs, 4 vCPUs"
+  sample.subsys.zvisor.multi_vm.host_cpu1_4:
+    extra_args:
+      - multi_vm_EXTRA_DTC_OVERLAY_FILE="boards/host_cpu1_4.overlay"
+    extra_configs:
+      - CONFIG_MP_MAX_NUM_CPUS=6
+      - CONFIG_ZVISOR_VCPU_THREAD_PRIORITY=0
+    harness_config:
+      type: multi_line
+      regex:
+        - "Host CPU mask: 0x12"
+        - "ZVisor SMP sample ready: 2 VMs, 4 vCPUs"

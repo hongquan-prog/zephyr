@@ -1,0 +1,19 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&{/cpus} {
+	cpu@4 {
+		compatible = "arm,cortex-a53";
+		reg = <4>;
+		device_type = "cpu";
+		i-cache-line-size = <64>;
+		d-cache-line-size = <64>;
+	};
+};
+
+&vm0 {
+	zephyr,zvisor-vcpus = <&vm0_cpu0 &{/cpus/cpu@0}>,
+			      <&vm0_cpu1 &{/cpus/cpu@4}>;
+};

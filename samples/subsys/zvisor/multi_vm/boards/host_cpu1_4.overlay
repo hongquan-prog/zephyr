@@ -1,0 +1,21 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include "host_cpu1.overlay"
+
+&{/cpus} {
+	cpu@5 {
+		compatible = "arm,cortex-a53";
+		reg = <5>;
+		device_type = "cpu";
+		i-cache-line-size = <64>;
+		d-cache-line-size = <64>;
+	};
+};
+
+&vm0 {
+	zephyr,zvisor-vcpus = <&vm0_cpu0 &{/cpus/cpu@0}>,
+			      <&vm0_cpu1 &{/cpus/cpu@5}>;
+};
