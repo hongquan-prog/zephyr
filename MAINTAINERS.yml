@@ -1051,6 +1051,7 @@ Build system:
     - scripts/schemas/soc-schema.yaml
     - scripts/list_shields.py
     - scripts/snippets.py
+    - scripts/tests/build/test_gen_image_info.py
     - scripts/tests/build/test_subfolder_list.py
     - scripts/tests/build_helpers/test_domains.py
   files-exclude:
