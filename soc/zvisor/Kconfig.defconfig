@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+if SOC_ZVISOR_ARM64
+
+config NUM_IRQS
+	# Must exceed the highest Guest INTID. Passthrough SPIs keep their
+	# physical INTID, so cover the SPIs of the QEMU virt Host platform.
+	default 220
+
+endif # SOC_ZVISOR_ARM64
