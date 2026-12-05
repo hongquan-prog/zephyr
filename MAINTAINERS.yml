@@ -8286,6 +8286,46 @@ Xtensa arch:
     - arch
     - kernel
 
+ZVisor:
+  status: maintained
+  maintainers:
+    - zevorn
+  files:
+    - include/zephyr/zvisor/
+    - include/zephyr/arch/arm64/esr.h
+    - include/zephyr/arch/arm64/zvisor.h
+    - include/zephyr/drivers/interrupt_controller/gicv3_virt.h
+    - drivers/interrupt_controller/intc_gicv3_virt*
+    - drivers/interrupt_controller/Kconfig.gicv3_virt
+    - arch/arm64/core/zvisor/
+    - boards/zvisor/
+    - cmake/modules/zvisor*
+    - soc/zvisor/
+    - subsys/zvisor/
+    - dts/bindings/zvisor/zephyr,zvisor*.yaml
+    - samples/subsys/zvisor/
+    - scripts/tests/zvisor/
+    - scripts/zvisor/
+    - tests/subsys/zvisor/
+    - tests/drivers/interrupt_controller/gic_v3_virt/
+    - tests/arch/arm64/arm64_el2/
+    - tests/arch/arm64/arm64_esr/
+    - tests/arch/arm64/zvisor/
+    - doc/services/virtualization/zvisor.rst
+  labels:
+    - "area: Virtualization"
+  tests:
+    - arch.arm64.el2
+    - arch.arm64.esr
+    - arch.arm64.fatal_fp_overflow
+    - arch.arm64.stage2
+    - arch.arm64.vcpu
+    - arch.arm64.vtimer
+    - arch.arm64.zvisor_sysreg
+    - drivers.interrupt_controller.gic_v3_virt
+    - sample.subsys.zvisor
+    - subsys.zvisor
+
 hawkBit:
   status: maintained
   maintainers:
