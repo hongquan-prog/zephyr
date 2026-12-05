@@ -7,7 +7,7 @@ Overview
 ********
 
 The ``zvisor_vm`` board describes the ARM64 virtual machine that the
-ZVisor hypervisor provides to a Guest. Zephyr runs on it in
+:ref:`ZVisor hypervisor <zvisor_hypervisor>` provides to a Guest. Zephyr runs on it in
 Non-secure EL1. The board runs only as a ZVisor Guest: a ZVisor Host embeds the image, loads it
 into VM RAM and starts the boot vCPU.
 
@@ -94,4 +94,11 @@ payload of a VM and starts the boot vCPU at the ELF entry point.
 Running Guests
 ==============
 
-The board has no flash runner or emulator target. Run the image as the payload of a ZVisor Host.
+The board has no flash runner or emulator target. Run the image as the payload of a ZVisor Host;
+:zephyr:code-sample:`zvisor-passthrough-uart`, :zephyr:code-sample:`zvisor-multi-vm`, and
+:zephyr:code-sample:`zvisor-lifecycle` build a Host and its Zephyr Guests with Sysbuild.
+
+References
+**********
+
+* :ref:`zvisor_hypervisor`

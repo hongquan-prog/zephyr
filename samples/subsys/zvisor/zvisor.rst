@@ -6,4 +6,4 @@
    :show-listing:
    :glob: **/*
 
-   Samples that demonstrate the ZVisor hypervisor.
+   Samples that demonstrate the :ref:`ZVisor <zvisor_hypervisor>` hypervisor.
