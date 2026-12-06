@@ -1,0 +1,103 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+menuconfig ZVISOR
+	bool "Zephyr Hypervisor Support [EXPERIMENTAL]"
+	depends on MULTITHREADING && NUM_PREEMPT_PRIORITIES > 0
+	depends on SMP
+	depends on SCHED_CPU_MASK_PIN_ONLY
+	depends on ARCH_SUPPORTS_ZVISOR
+	depends on TIMEOUT_64BIT
+	select EVENTS
+	select THREAD_MONITOR
+	select IPI_OPTIMIZE if SCHED_IPI_SUPPORTED && MP_MAX_NUM_CPUS > 1
+	select EXPERIMENTAL
+	help
+	  Enable the hypervisor core and the selected architecture's execution
+	  backend.
+
+if ZVISOR
+
+config ZVISOR_AUTO_START
+	bool "Automatically create and start static VMs at boot"
+	default y
+	help
+	  Create and start every statically configured VM during ZVisor system
+	  initialization. If a VM fails to create or start, it is cleaned up
+	  and initialization continues with the remaining VMs. Disable this
+	  option to leave static VMs in the DEFINED state so the application
+	  can implement custom startup ordering and error handling through the
+	  public ZVisor API.
+
+module = ZVISOR
+module-str = zvisor
+source "subsys/logging/Kconfig.template.log_config"
+
+# Each source file has its own log module. Unless set explicitly, its
+# level follows CONFIG_ZVISOR_LOG_LEVEL.
+parent-module = ZVISOR
+
+module = ZVISOR_VCPU
+module-str = zvisor_vcpu
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+module = ZVISOR_VDEV
+module-str = zvisor_vdev
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+module = ZVISOR_PAYLOAD
+module-str = zvisor_payload
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+module = ZVISOR_VM
+module-str = zvisor_vm
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+module = ZVISOR_VCPU_THREAD
+module-str = zvisor_vcpu_thread
+source "subsys/logging/Kconfig.template.log_config_inherit"
+
+config ZVISOR_SYS_INIT_PRIORITY
+	int "ZVisor system initialization priority"
+	default 999
+	range 0 999
+	help
+	  Priority of ZVisor initialization at the SMP initialization level,
+	  after secondary CPUs start. The default runs after
+	  application drivers. Application setup needed before VMs start must use
+	  a lower priority.
+
+config ZVISOR_REGION_ALIGNMENT
+	hex
+	default MMU_PAGE_SIZE if MMU
+	default 0x1000
+	help
+	  Set the minimum alignment for Guest physical mappings.
+
+config ZVISOR_VCPU_STACK_SIZE
+	int "vCPU thread stack size"
+	default 4096
+	range 2048 65536
+	help
+	  Set the stack size for each static vCPU thread. The minimum
+	  covers architecture context switching and nested Guest exit handling;
+	  smaller stacks can overflow before any guard can report the fault.
+
+config ZVISOR_VCPU_THREAD_PRIORITY
+	int "vCPU thread priority"
+	default 14
+	help
+	  Set the initial Zephyr priority of every vCPU thread. Lower values
+	  run first. The default is the lowest preemptible priority in the
+	  default configuration, where CONFIG_NUM_PREEMPT_PRIORITIES is 15.
+	  Negative values fail a build-time assertion; values above the lowest
+	  preemptible priority are clamped to that priority.
+
+config ZVISOR_VCPU_STOP_TIMEOUT_MS
+	int "vCPU thread stop timeout"
+	default 1000
+	range 1 60000
+	help
+	  Set how long lifecycle stop waits for Guest execution to return.
+
+endif # ZVISOR

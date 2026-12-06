@@ -274,6 +274,11 @@ if(CONFIG_ZBUS)
   zephyr_iterable_section(NAME zbus_channel_observation KVMA RAM_REGION GROUP RODATA_REGION)
 endif()
 
+if(CONFIG_ZVISOR)
+  zephyr_iterable_section(NAME zvisor_vm KVMA RAM_REGION GROUP RODATA_REGION)
+  zephyr_iterable_section(NAME zvisor_vdev_backend KVMA RAM_REGION GROUP RODATA_REGION)
+endif()
+
 if(CONFIG_GNSS)
   zephyr_iterable_section(NAME gnss_data_callback KVMA RAM_REGION GROUP RODATA_REGION)
 endif()
