@@ -13,6 +13,9 @@ Layout and Pipeline
 
 .. code-block:: text
 
+   cmake/modules/zvisor.cmake              Image embedding and VM binding
+   cmake/modules/zvisor_gen_entry.cmake    Guest image entry GPA and boot args
+   cmake/modules/zvisor_sysbuild.cmake     Sysbuild Guest projects and Host bindings
    scripts/zvisor/dts/
    ├── split.py                            Pre-EDT split of zephyr,zvisor containers
    ├── gen_defines.py                      Host zvisor_generated.h and zvisor_vms.inc
@@ -29,12 +32,17 @@ The build pipeline runs in three stages:
    saves the unpruned tree in ``zvisor/zephyr.zvisor.dts`` for Sysbuild variants,
    and removes the containers. ``gen_edt.py`` resolves the declarations against the
    remaining Host EDT and writes ``zvisor/zvisor.json`` before Kconfig runs.
-#. ``gen_defines.py`` reads only ``zvisor.json`` and emits sizing macros in
-   ``zvisor_generated.h`` and VM descriptors in ``zvisor_vms.inc``.
+#. When ``CONFIG_ZVISOR=y``, ``gen_defines.py`` reads only ``zvisor.json`` and emits sizing macros
+   in ``zvisor_generated.h`` and VM descriptors in ``zvisor_vms.inc``.
+   The core subsystem (``vm_dt.c``, ``vm.c``) and architecture backend (``arm64.c``, ``mmio.c``,
+   ``stage2.c``) enforce Kconfig, resource, and hardware limits directly.
 #. A Zephyr Guest builds with the ``zvisor_vm`` board DTS. Put hardware differences in the
    application's ``boards/zvisor_vm.overlay``, driver bindings in ``dts/bindings``, and
-   configuration settings in ``prj.conf``. ``validate.py`` checks its compiled EDT and
-   Kconfig against its VM in ``zvisor.json``.
+   configuration settings in ``prj.conf``. Sysbuild builds the Guest with
+   ``CONFIG_BUILD_OUTPUT_BIN=y`` and ``CONFIG_BUILD_OUTPUT_INFO_HEADER=y``. Before embedding
+   the image, ``validate.py`` checks its compiled EDT and Kconfig against its VM in
+   ``zvisor.json``, and ``zvisor_gen_entry.cmake`` validates ``zephyr_image_info.h`` and
+   the Guest binary against boot RAM.
 
 DTS Input Rules
 ***************
@@ -75,8 +83,36 @@ Mapping properties on the VM node bind them:
 Use symbolic node labels rather than literal phandles. Labels are global in the
 Host DTS; use distinct labels per VM. Cross-VM references are rejected.
 
-Standalone Checks
-*****************
+CMake and Standalone Checks
+***************************
+
+Embed and bind a Guest image explicitly using its ``zephyr_image_info.h`` and binary:
+
+.. code-block:: cmake
+
+   include(${ZEPHYR_BASE}/cmake/modules/zvisor.cmake)
+
+   zvisor_add_image(TARGET app NAME guest0
+     INFO_HEADER "${guest_info}" BIN "${guest_bin}" ALIGNMENT 16)
+   zvisor_bind_vm(TARGET app VM_IDS 0 IMAGE guest0)
+
+For Zephyr Guests built together with the Host via Sysbuild:
+
+.. code-block:: cmake
+
+   # sysbuild.cmake
+   include(${ZEPHYR_BASE}/cmake/modules/zvisor_sysbuild.cmake)
+   zvisor_sysbuild_watch_dts(INPUTS "${APP_DIR}/boards/board.overlay")
+   zvisor_sysbuild_add_guest(
+     APPLICATION zvisor_guest
+     SOURCE_DIR ${APP_DIR}/guest
+     BOARD zvisor_vm
+     VM_IDS 0
+   )
+
+   # Host CMakeLists.txt
+   include(${ZEPHYR_BASE}/cmake/modules/zvisor.cmake)
+   zvisor_bind_sysbuild_guests(TARGET app)
 
 To check a separately built Guest:
 
