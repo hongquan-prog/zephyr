@@ -258,10 +258,14 @@ int zvisor_arch_vm_stop(const struct zvisor_vm *vm);
  *
  * @param vm Target VM.
  */
+#if defined(CONFIG_ZVISOR_ARM64)
+void zvisor_arch_vm_stop_notify(const struct zvisor_vm *vm);
+#else
 static inline void zvisor_arch_vm_stop_notify(const struct zvisor_vm *vm)
 {
 	ARG_UNUSED(vm);
 }
+#endif
 
 /**
  * @brief Reset architecture state while retaining the second-stage mapping.
