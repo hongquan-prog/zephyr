@@ -6,6 +6,9 @@
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
+
+#include <zephyr/cache.h>
 #include <zephyr/toolchain.h>
 
 #include <zephyr/arch/arm64/cpu.h>
@@ -17,16 +20,38 @@
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 #include "zvisor/switch.h"
+#include "zvisor/vtimer.h"
+
+#if defined(CONFIG_ZVISOR_ARM64)
+#include "guest_layout.h"
+#include "zvisor/arm64.h"
+static bool boot_cntp_disarm;
+#endif
 
 extern void arm64_test_guest_hvc(void);
 extern void arm64_test_guest_dabt(void);
 extern void arm64_test_guest_wfi(void);
 extern void arm64_test_guest_icc(void);
 extern void arm64_test_guest_gic_unmask(void);
+extern void arm64_test_guest_timer_bootstrap(void);
 extern void arm64_test_guest_gic_disable(void);
+extern void arm64_test_guest_sgi(void);
+extern void arm64_test_guest_icc_common(void);
 extern void arm64_test_guest_work(void);
 extern void arm64_test_guest_el0_aarch32(void);
+extern void arm64_test_guest_fp(void);
 extern void arm64_test_guest_zero(void);
+#if defined(CONFIG_ZVISOR_ARM64)
+extern const uint8_t zvisor_payload_zephyr_guest_start[];
+extern const uint8_t zvisor_payload_zephyr_guest_end[];
+extern const uint8_t zvisor_payload_zephyr_guest_entry_gpa[];
+
+/* Extracted from the Guest image info header at build time. */
+#define ZVISOR_TEST_GUEST_ENTRY_GPA \
+	((uint64_t)(uintptr_t)zvisor_payload_zephyr_guest_entry_gpa)
+
+#endif
+
 struct host_register_state {
 	uint64_t daif;
 	uint64_t hcr;
@@ -59,6 +84,103 @@ static struct arm64_vcpu_context ctx;
 static struct arm64_vcpu_gic guest_gic;
 static struct arm64_vcpu_gic_exit last_gic_exit;
 
+/* Matches the layout used by the FP/SIMD helpers in guest.S. */
+struct arm64_test_fp_state {
+	uint64_t q[32][2];
+	uint32_t fpsr;
+	uint32_t fpcr;
+};
+
+struct arm64_test_fp_callee_state {
+	uint64_t d[8];
+	uint32_t fpcr;
+};
+
+BUILD_ASSERT(offsetof(struct arm64_test_fp_state, fpsr) == 512U);
+BUILD_ASSERT(offsetof(struct arm64_test_fp_state, fpcr) == 516U);
+BUILD_ASSERT(offsetof(struct arm64_test_fp_callee_state, d) == 0U);
+BUILD_ASSERT(offsetof(struct arm64_test_fp_callee_state, fpcr) == 64U);
+
+int arm64_test_fp_enter(struct arm64_vcpu_context *vcpu,
+			const struct arm64_test_fp_state *input,
+			struct arm64_test_fp_callee_state *output);
+void arm64_test_fp_irq(const struct arm64_test_fp_state *input,
+		       struct arm64_test_fp_state *output,
+		       volatile uint32_t *flag);
+
+static void fp_state_fill(struct arm64_test_fp_state *state, uint64_t seed)
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(state->q); i++) {
+		state->q[i][0] = seed + i * 0x0101010101010101ULL;
+		state->q[i][1] = ~state->q[i][0];
+	}
+	state->fpsr = 0x08000004U;
+	state->fpcr = 0x01400000U;
+}
+
+static void fp_state_assert_equal(const struct arm64_test_fp_state *expected,
+				  const struct arm64_test_fp_state *actual,
+				  const char *what)
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(expected->q); i++) {
+		zassert_equal(actual->q[i][0], expected->q[i][0],
+			      "%s q%zu low: %#llx != %#llx", what, i,
+			      (unsigned long long)actual->q[i][0],
+			      (unsigned long long)expected->q[i][0]);
+		zassert_equal(actual->q[i][1], expected->q[i][1],
+			      "%s q%zu high: %#llx != %#llx", what, i,
+			      (unsigned long long)actual->q[i][1],
+			      (unsigned long long)expected->q[i][1]);
+	}
+	zassert_equal(actual->fpsr, expected->fpsr, "%s FPSR: %#x != %#x",
+		      what, actual->fpsr, expected->fpsr);
+	zassert_equal(actual->fpcr, expected->fpcr, "%s FPCR: %#x != %#x",
+		      what, actual->fpcr, expected->fpcr);
+}
+
+static void fp_callee_state_assert_equal(
+	const struct arm64_test_fp_state *expected,
+	const struct arm64_test_fp_callee_state *actual,
+	const char *what)
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(actual->d); i++) {
+		zassert_equal(actual->d[i], expected->q[8U + i][0],
+			      "%s d%zu: %#llx != %#llx", what, 8U + i,
+			      (unsigned long long)actual->d[i],
+			      (unsigned long long)expected->q[8U + i][0]);
+	}
+	zassert_equal(actual->fpcr, expected->fpcr, "%s FPCR: %#x != %#x",
+		      what, actual->fpcr, expected->fpcr);
+}
+
+static void fp_control_assert_preserved(uint64_t expected_fpcr,
+					uint64_t expected_fpsr,
+					const char *what)
+{
+	uint64_t actual_fpcr = read_sysreg(fpcr);
+	uint64_t actual_fpsr = read_sysreg(fpsr);
+
+	zassert_equal(actual_fpcr, expected_fpcr,
+		      "%s caller FPCR changed: %#llx != %#llx", what,
+		      (unsigned long long)actual_fpcr,
+		      (unsigned long long)expected_fpcr);
+	zassert_equal(actual_fpsr, expected_fpsr,
+		      "%s caller FPSR changed: %#llx != %#llx", what,
+		      (unsigned long long)actual_fpsr,
+		      (unsigned long long)expected_fpsr);
+}
+
+static void fp_state_from_guest(struct arm64_test_fp_state *state,
+			       const struct z_arm64_fp_context *context)
+{
+	state->fpsr = context->fpsr;
+	state->fpcr = context->fpcr;
+	for (size_t i = 0U; i < ARRAY_SIZE(state->q); i++) {
+		memcpy(state->q[i], &context->neon.v_regs[i],
+		       sizeof(state->q[i]));
+	}
+}
+
 static atomic_t host_timeout_seen;
 
 static void host_timeout_expiry(struct k_timer *timer)
@@ -68,6 +190,67 @@ static void host_timeout_expiry(struct k_timer *timer)
 }
 
 K_TIMER_DEFINE(host_timeout, host_timeout_expiry, NULL);
+#if defined(CONFIG_ZVISOR_ARM64)
+static uint8_t zephyr_guest_backing[ZVISOR_TEST_GUEST_RAM_SIZE]
+	__aligned(ZVISOR_TEST_GUEST_RAM_SIZE);
+
+BUILD_ASSERT(CONFIG_KERNEL_VM_OFFSET == 0,
+	     "the QEMU EL1 Guest test requires an identity Host boot mapping");
+BUILD_ASSERT(
+	ZVISOR_TEST_GUEST_MARKER_GPA >= ZVISOR_TEST_GUEST_RAM_GPA &&
+	ZVISOR_TEST_GUEST_MARKER_GPA <= ZVISOR_TEST_GUEST_RAM_GPA +
+	ZVISOR_TEST_GUEST_RAM_SIZE - sizeof(uint32_t),
+	"the Zephyr Guest marker must fit in its RAM mapping");
+BUILD_ASSERT(
+	IS_ALIGNED(ZVISOR_TEST_GUEST_MARKER_GPA, sizeof(uint32_t)),
+	"the Zephyr Guest marker must be word aligned");
+
+static uint64_t zephyr_guest_backing_hpa(void)
+{
+	return (uint64_t)(uintptr_t)zephyr_guest_backing;
+}
+
+static int zephyr_guest_cache_sync(void *address, size_t size)
+{
+	uintptr_t current;
+	uintptr_t end;
+	size_t line_size;
+	int ret;
+
+	if (address == NULL || size == 0U) {
+		return -EINVAL;
+	}
+
+	ret = sys_cache_data_flush_range(address, size);
+	if (ret != 0) {
+		return ret;
+	}
+
+	/* ARM64 does not expose an instruction-cache range API. */
+	line_size = sys_cache_instr_line_size_get();
+	if (line_size == 0U || !IS_POWER_OF_TWO(line_size) ||
+	    size > UINTPTR_MAX - (uintptr_t)address) {
+		return -ERANGE;
+	}
+
+	end = (uintptr_t)address + size;
+	if (end > UINTPTR_MAX - (line_size - 1U)) {
+		return -ERANGE;
+	}
+
+	end = ROUND_UP(end, line_size);
+	for (current = ROUND_DOWN((uintptr_t)address, line_size);
+	     current < end; current += line_size) {
+		__asm__ volatile("ic ivau, %0" :: "r"(current) : "memory");
+	}
+	barrier_dsync_fence_full();
+	barrier_isync_fence_full();
+
+	return 0;
+}
+
+#endif
+
 static void host_registers_save(struct host_register_state *state)
 {
 	*state = (struct host_register_state) {
@@ -210,6 +393,9 @@ static void vcpu_reset(uintptr_t entry)
 	zassert_ok(arm64_vcpu_init(&ctx, &stage2, 0U, 0U, entry));
 	guest_gic = (struct arm64_vcpu_gic){0};
 	last_gic_exit = (struct arm64_vcpu_gic_exit){0};
+#if defined(CONFIG_ZVISOR_ARM64)
+	boot_cntp_disarm = true;
+#endif
 }
 
 static void vcpu_set_gic(struct gicv3_virt_state *state, uint32_t cpu)
@@ -237,6 +423,30 @@ static void vcpu_enter_until_sync(void)
 		last_gic_exit.released_spis |= step_exit.released_spis;
 	} while (ret == 1 || ctx.exit.type == ARM64_VCPU_EXIT_IRQ);
 }
+
+#if defined(CONFIG_ZVISOR_ARM64)
+static void zephyr_guest_stage2_prepare(void)
+{
+	const struct arm64_stage2_region guest_ram = {
+		.gpa = ZVISOR_TEST_GUEST_RAM_GPA,
+		.hpa = zephyr_guest_backing_hpa(),
+		.size = ZVISOR_TEST_GUEST_RAM_SIZE,
+		.flags = ARM64_STAGE2_READ | ARM64_STAGE2_WRITE |
+			 ARM64_STAGE2_EXEC,
+	};
+
+	zassert_true(IS_ALIGNED(guest_ram.hpa, ZVISOR_TEST_GUEST_RAM_SIZE));
+	zassert_true(ZVISOR_TEST_GUEST_ENTRY_GPA >= ZVISOR_TEST_GUEST_RAM_GPA &&
+		     ZVISOR_TEST_GUEST_ENTRY_GPA < ZVISOR_TEST_GUEST_RAM_GPA +
+						     ZVISOR_TEST_GUEST_RAM_SIZE,
+		     "the Zephyr Guest reset entry must be in its RAM mapping");
+	arm64_stage2_clear(&stage2);
+	zassert_ok(arm64_stage2_begin(&stage2, 1U));
+	zassert_ok(arm64_stage2_map(&stage2, &guest_ram));
+	zassert_ok(arm64_stage2_finish(&stage2));
+}
+
+#endif
 
 ZTEST(arm64_vcpu, test_zero_entry_executes_at_el1)
 {
@@ -477,6 +687,53 @@ ZTEST(arm64_vcpu, test_gic_priority_unmask_exposes_pending_irq)
 	gic_pending_irq_unmask(true);
 }
 
+ZTEST(arm64_vcpu, test_gic_sgi_write_traps_to_el2)
+{
+	static struct gicv3_virt_state gic;
+	static struct gicv3_virt_cpu_state gic_cpus[1];
+	const uint64_t affinities[] = {0U};
+	uint64_t iss;
+
+	zassert_ok(gicv3_virt_init(&gic, gic_cpus, 1U, affinities, 25U, UINT64_MAX));
+	vcpu_reset((uintptr_t)arm64_test_guest_sgi);
+	vcpu_set_gic(&gic, 0U);
+	ctx.regs[0] = BIT64(0);
+	vcpu_enter_until_sync();
+	zassert_equal(ctx.exit.type, ARM64_VCPU_EXIT_SYNC);
+	zassert_equal(GET_ESR_EC(ctx.exit.esr), ARM64_ESR_EC_SYS64);
+	iss = GET_ESR_ISS(ctx.exit.esr);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_OP0_MASK, iss), 3U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_OP2_MASK, iss), 5U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_CRN_MASK, iss), 12U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_CRM_MASK, iss), 11U);
+}
+
+static void gic_guest_exit(uint64_t ec);
+
+ZTEST(arm64_vcpu, test_gic_common_sysregs_are_virtualized)
+{
+	static struct gicv3_virt_state gic;
+	static struct gicv3_virt_cpu_state gic_cpus[1];
+	const uint64_t affinities[] = {0U};
+	const struct gicv3_virt_config config = {
+		.phys_affinities = affinities,
+		.affinity_count = ARRAY_SIZE(affinities),
+	};
+
+	zassert_ok(gicv3_virt_init(&gic, gic_cpus, 1U, affinities, 25U,
+				   UINT64_MAX));
+	zassert_ok(gicv3_virt_configure(&gic, &config, 0U));
+	vcpu_reset((uintptr_t)arm64_test_guest_icc_common);
+	vcpu_set_gic(&gic, 0U);
+
+	gic_guest_exit(ARM64_ESR_EC_HVC64);
+	zassert_equal(ctx.regs[0] & ICC_CTLR_EL1_EOI_MODE, 0U,
+		      "EL1 enabled EOImode: %llx", ctx.regs[0]);
+	gic_guest_exit(ARM64_ESR_EC_HVC64);
+	zassert_equal(ctx.regs[1], 0x40U, "EL1 PMR changed to %llx",
+		      ctx.regs[1]);
+}
+
 static void gic_guest_exit(uint64_t ec)
 {
 	vcpu_enter_until_sync();
@@ -551,6 +808,46 @@ ZTEST(arm64_vcpu, test_gic_disable_retains_pending_irq)
 	zassert_equal(ctx.regs[5], 1023U);
 }
 
+#if defined(CONFIG_ARM64_VTIMER)
+ZTEST(arm64_vcpu, test_icpendr0_keeps_timer_level_source)
+{
+	static struct gicv3_virt_state gic;
+	static struct gicv3_virt_cpu_state gic_cpus[1];
+	const uint64_t affinities[] = {0U};
+	struct arm64_vtimer_state timer;
+	const uint32_t irq = 27U;
+	const uint64_t asserted =
+		CNTV_CTL_ENABLE_BIT | CNTV_CTL_ISTATUS_BIT;
+	const uint64_t masked = CNTV_CTL_IMASK_BIT | CNTV_CTL_ISTATUS_BIT;
+	uint64_t pending;
+
+	zassert_ok(gicv3_virt_init(&gic, gic_cpus, 1U, affinities, 25U,
+				   BIT(irq)));
+	zassert_true(gicv3_virt_gicd_mmio_write(&gic, 0U, 4U, BIT(1)));
+	zassert_true(gicv3_virt_gicr_mmio_write(
+		&gic, GICV3_VIRT_GICR_SGI_BASE + 0x100U, 4U, BIT(irq), NULL));
+	arm64_vtimer_reset(&timer);
+	zassert_equal(arm64_vtimer_sync(&timer, asserted),
+		      ARM64_VTIMER_LINE_ASSERT);
+	zassert_ok(gicv3_virt_set_ppi_level(&gic, 0U, irq, true));
+
+	/* The Guest drops the software pending instance through ICPENDR0. */
+	zassert_true(gicv3_virt_gicr_mmio_write(
+		&gic, GICV3_VIRT_GICR_SGI_BASE + 0x280U, 4U, BIT(irq), NULL));
+	/* The timer line source must survive the software pending clear. */
+	zassert_true(arm64_vtimer_pending(&timer));
+
+	/* Disabling CNTV_CTL then deasserts the level cleanly. */
+	zassert_equal(arm64_vtimer_sync(&timer, masked),
+		      ARM64_VTIMER_LINE_DEASSERT);
+	zassert_ok(gicv3_virt_set_ppi_level(&gic, 0U, irq, false));
+	zassert_true(gicv3_virt_gicr_mmio_read(
+		&gic, GICV3_VIRT_GICR_SGI_BASE + 0x200U, 4U, &pending));
+	zassert_equal(pending & BIT(irq), 0U);
+	zassert_false(arm64_vtimer_pending(&timer));
+}
+#endif
+
 #if CONFIG_MP_MAX_NUM_CPUS > 1
 ZTEST(arm64_vcpu, test_rejects_wrong_logical_cpu)
 {
@@ -558,6 +855,295 @@ ZTEST(arm64_vcpu, test_rejects_wrong_logical_cpu)
 	ctx.lcpu = (arch_curr_cpu()->id + 1U) % CONFIG_MP_MAX_NUM_CPUS;
 	zassert_equal(arm64_vcpu_enter(&ctx, NULL, NULL), -EXDEV);
 }
+#endif
+
+#define ARM64_TEST_MIN_ESF_BUDGET 512U
+#ifdef CONFIG_SMP
+#define ARM64_TEST_MIN_STACK_SIZE 768U
+#else
+#define ARM64_TEST_MIN_STACK_SIZE 512U
+#endif
+
+K_THREAD_STACK_DEFINE(arm64_test_min_stack, ARM64_TEST_MIN_STACK_SIZE);
+static struct k_thread arm64_test_min_thread;
+static K_SEM_DEFINE(arm64_test_min_done, 0, 1);
+static struct arm64_test_fp_state arm64_test_min_before;
+static struct arm64_test_fp_state arm64_test_min_after;
+static volatile uint32_t arm64_test_fp_irq_flag;
+static uint64_t arm64_test_min_d8;
+static uint64_t arm64_test_min_d9;
+
+static void arm64_test_fp_irq_expiry(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+	arm64_test_fp_irq_flag = 1U;
+}
+
+K_TIMER_DEFINE(arm64_test_fp_irq_timer, arm64_test_fp_irq_expiry, NULL);
+
+static void arm64_test_min_entry(void *p1, void *p2, void *p3)
+{
+	const uint64_t pattern8 = 0xdeadbeefcafebabeULL;
+	const uint64_t pattern9 = 0x0123456789abcdefULL;
+	uint64_t out8;
+	uint64_t out9;
+
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	/*
+	 * The callee-saved FP registers must survive the cooperative switch
+	 * made by the sleep before the thread exercises the exception path.
+	 */
+	__asm__ volatile("fmov d8, %0\n\tfmov d9, %1"
+			 : : "r"(pattern8), "r"(pattern9) : "d8", "d9", "memory");
+	k_msleep(2);
+	__asm__ volatile("fmov %0, d8\n\tfmov %1, d9"
+			 : "=r"(out8), "=r"(out9) : : "memory");
+	arm64_test_min_d8 = out8;
+	arm64_test_min_d9 = out9;
+
+	fp_state_fill(&arm64_test_min_before, 0x4444444444444444ULL);
+	arm64_test_fp_irq_flag = 0U;
+	k_timer_start(&arm64_test_fp_irq_timer, K_MSEC(2), K_NO_WAIT);
+	arm64_test_fp_irq(&arm64_test_min_before, &arm64_test_min_after,
+			  &arm64_test_fp_irq_flag);
+	k_timer_stop(&arm64_test_fp_irq_timer);
+	k_sem_give(&arm64_test_min_done);
+}
+
+ZTEST(arm64_vcpu, test_minimal_stack_thread_preserves_fp)
+{
+	k_tid_t tid;
+
+	zassert_true(sizeof(struct arch_esf) + 64U <= ARM64_TEST_MIN_ESF_BUDGET,
+		     "exception frame no longer fits a 512-byte budget: %zu",
+		     sizeof(struct arch_esf));
+	k_sem_reset(&arm64_test_min_done);
+	arm64_test_min_d8 = 0U;
+	arm64_test_min_d9 = 0U;
+	tid = k_thread_create(&arm64_test_min_thread, arm64_test_min_stack,
+			      K_THREAD_STACK_SIZEOF(arm64_test_min_stack),
+			      arm64_test_min_entry, NULL, NULL, NULL,
+			      K_PRIO_COOP(1), 0, K_NO_WAIT);
+	zassert_not_null(tid);
+	zassert_ok(k_sem_take(&arm64_test_min_done, K_MSEC(1000)));
+	zassert_equal(arm64_test_min_d8, 0xdeadbeefcafebabeULL);
+	zassert_equal(arm64_test_min_d9, 0x0123456789abcdefULL);
+	zassert_equal(arm64_test_fp_irq_flag, 1U,
+		      "the timer interrupt did not run on the minimal stack");
+	fp_state_assert_equal(&arm64_test_min_before, &arm64_test_min_after,
+			      "minimal stack");
+	zassert_ok(k_thread_join(tid, K_MSEC(1000)));
+}
+
+ZTEST(arm64_vcpu, test_host_fp_survives_interrupt)
+{
+	struct arm64_test_fp_state before;
+	struct arm64_test_fp_state after;
+
+	fp_state_fill(&before, 0x5555666677778888ULL);
+	arm64_test_fp_irq_flag = 0U;
+	k_timer_start(&arm64_test_fp_irq_timer, K_MSEC(2), K_NO_WAIT);
+	arm64_test_fp_irq(&before, &after, &arm64_test_fp_irq_flag);
+	k_timer_stop(&arm64_test_fp_irq_timer);
+
+	zassert_equal(arm64_test_fp_irq_flag, 1U,
+		      "the timer interrupt did not run during the FP loop");
+	fp_state_assert_equal(&before, &after, "interrupt");
+}
+
+static uint8_t arm64_test_fp_guest_page[CONFIG_MMU_PAGE_SIZE]
+	__aligned(CONFIG_MMU_PAGE_SIZE);
+
+ZTEST(arm64_vcpu, test_guest_fp_context_round_trip)
+{
+	const struct arm64_stage2_region code = {
+		.gpa = guest_page(),
+		.hpa = guest_page(),
+		.size = CONFIG_MMU_PAGE_SIZE,
+		.flags = ARM64_STAGE2_READ | ARM64_STAGE2_EXEC,
+	};
+	const struct arm64_stage2_region data = {
+		.gpa = (uintptr_t)arm64_test_fp_guest_page,
+		.hpa = (uintptr_t)arm64_test_fp_guest_page,
+		.size = CONFIG_MMU_PAGE_SIZE,
+		.flags = ARM64_STAGE2_READ | ARM64_STAGE2_WRITE,
+	};
+	struct arm64_test_fp_state *dump =
+		(struct arm64_test_fp_state *)arm64_test_fp_guest_page;
+	struct arm64_test_fp_state *dump_restored =
+		(struct arm64_test_fp_state *)(arm64_test_fp_guest_page + 0x200);
+	struct arm64_test_fp_state *guest_entry =
+		(struct arm64_test_fp_state *)(arm64_test_fp_guest_page + 0x600);
+	struct arm64_test_fp_state host_entry;
+	struct arm64_test_fp_state host_second;
+	struct arm64_test_fp_callee_state host_exit;
+	struct arm64_test_fp_state saved;
+	uint64_t caller_fpcr;
+	uint64_t caller_fpsr;
+	unsigned int attempts;
+	int ret;
+
+	arm64_stage2_clear(&stage2);
+	zassert_ok(arm64_stage2_begin(&stage2, 1U));
+	zassert_ok(arm64_stage2_map(&stage2, &code));
+	zassert_ok(arm64_stage2_map(&stage2, &data));
+	zassert_ok(arm64_stage2_finish(&stage2));
+	memset(arm64_test_fp_guest_page, 0,
+	       sizeof(arm64_test_fp_guest_page));
+	fp_state_fill(guest_entry, 0x2000300040005000ULL);
+	guest_entry->fpsr = 0x10000001U;
+	guest_entry->fpcr = 0x02800000U;
+	caller_fpcr = read_sysreg(fpcr);
+	caller_fpsr = read_sysreg(fpsr);
+
+	vcpu_reset((uintptr_t)arm64_test_guest_fp);
+	ctx.regs[0] = (uint64_t)(uintptr_t)arm64_test_fp_guest_page;
+
+	fp_state_fill(&host_entry, 0x1111222233334444ULL);
+	for (attempts = 0U; attempts < 16U; attempts++) {
+		ret = arm64_test_fp_enter(&ctx, &host_entry, &host_exit);
+		zassert_equal(ret, 0, "guest entry failed: %d", ret);
+		fp_control_assert_preserved(caller_fpcr, caller_fpsr,
+					    "host exit 1");
+		fp_callee_state_assert_equal(&host_entry, &host_exit,
+					     "host exit 1");
+		if (ctx.exit.type != ARM64_VCPU_EXIT_IRQ) {
+			break;
+		}
+	}
+	zassert_true(attempts < 16U, "Guest did not reach its HVC");
+	zassert_equal(ctx.exit.type, ARM64_VCPU_EXIT_SYNC);
+	zassert_equal(GET_ESR_EC(ctx.exit.esr), ARM64_ESR_EC_HVC64);
+	fp_state_from_guest(&saved, &ctx.fp);
+	fp_state_assert_equal(guest_entry, dump, "guest exit state");
+	fp_state_assert_equal(&saved, dump, "saved guest state");
+	zassert_not_equal(dump->q[8][0], host_entry.q[8][0],
+			  "Host and Guest callee-saved FP patterns are not distinct");
+	zassert_not_equal(dump->fpcr, host_entry.fpcr,
+			  "Host and Guest FPCR patterns are not distinct");
+
+	fp_state_fill(&host_second, 0x9999aaaabbbbccccULL);
+	for (attempts = 0U; attempts < 16U; attempts++) {
+		ret = arm64_test_fp_enter(&ctx, &host_second, &host_exit);
+		zassert_equal(ret, 0, "guest entry failed: %d", ret);
+		fp_control_assert_preserved(caller_fpcr, caller_fpsr,
+					    "host exit 2");
+		fp_callee_state_assert_equal(&host_second, &host_exit,
+					     "host exit 2");
+		if (ctx.exit.type != ARM64_VCPU_EXIT_IRQ) {
+			break;
+		}
+	}
+	zassert_true(attempts < 16U, "Guest did not reach its HVC");
+	zassert_equal(ctx.exit.type, ARM64_VCPU_EXIT_SYNC);
+	zassert_equal(GET_ESR_EC(ctx.exit.esr), ARM64_ESR_EC_HVC64);
+	fp_state_assert_equal(guest_entry, dump_restored, "guest restore");
+	fp_state_from_guest(&saved, &ctx.fp);
+	fp_state_assert_equal(guest_entry, &saved, "guest saved state");
+}
+
+#if defined(CONFIG_ZVISOR_ARM64)
+ZTEST(arm64_vcpu, test_bootstrap_timer_disarm_exit_resumes_to_wfi)
+{
+	struct host_register_state host;
+	uint64_t iss;
+	uint64_t trapped_pc;
+
+	vcpu_reset((uintptr_t)arm64_test_guest_timer_bootstrap);
+	host_registers_save(&host);
+	vcpu_enter_until_sync();
+	host_registers_assert_restored(&host);
+	zassert_equal(ctx.exit.type, ARM64_VCPU_EXIT_SYNC);
+	zassert_equal(GET_ESR_EC(ctx.exit.esr), ARM64_ESR_EC_SYS64);
+	iss = GET_ESR_ISS(ctx.exit.esr);
+	zassert_false((iss & ARM64_ESR_SYSREG_ISS_READ) != 0U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_OP0_MASK, iss), 3U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_OP1_MASK, iss), 3U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_CRN_MASK, iss), 14U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_CRM_MASK, iss), 2U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_OP2_MASK, iss), 2U);
+	zassert_equal(FIELD_GET(ARM64_ESR_SYSREG_ISS_RT_MASK, iss), 2U);
+	zassert_equal(ctx.regs[2], UINT64_MAX);
+	zassert_equal(ctx.vtimer.cntv_cval, 0x55U);
+	zassert_true(boot_cntp_disarm);
+
+	trapped_pc = ctx.pc;
+	zassert_equal(trapped_pc,
+		      (uintptr_t)arm64_test_guest_timer_bootstrap + 12U);
+	ctx.regs[2] = 0U;
+	zassert_equal(zvisor_arm64_bootstrap_timer_exit(
+		&ctx, &boot_cntp_disarm),
+		      -ENOTSUP);
+	zassert_equal(ctx.pc, trapped_pc);
+	zassert_true(boot_cntp_disarm);
+
+	ctx.regs[2] = UINT64_MAX;
+	zassert_ok(zvisor_arm64_bootstrap_timer_exit(
+		&ctx, &boot_cntp_disarm));
+	zassert_equal(ctx.pc, trapped_pc + 4U);
+	zassert_false(boot_cntp_disarm);
+	zassert_equal(zvisor_arm64_bootstrap_timer_exit(
+		&ctx, &boot_cntp_disarm),
+		      -EALREADY);
+	zassert_equal(ctx.pc, trapped_pc + 4U);
+
+	host_registers_save(&host);
+	vcpu_enter_until_sync();
+	host_registers_assert_restored(&host);
+	zassert_equal(ctx.exit.type, ARM64_VCPU_EXIT_SYNC);
+	zassert_equal(GET_ESR_EC(ctx.exit.esr), ARM64_ESR_EC_WFX);
+	zassert_equal(ctx.regs[0], 0x7eU);
+	zassert_equal(ctx.vtimer.cntv_cval, 0x55U);
+}
+
+ZTEST(arm64_vcpu, test_boots_embedded_zephyr_guest_at_el1)
+{
+	const uintptr_t payload_start =
+		(uintptr_t)zvisor_payload_zephyr_guest_start;
+	const uintptr_t payload_end = (uintptr_t)zvisor_payload_zephyr_guest_end;
+	struct host_register_state host;
+	size_t image_size;
+	uint64_t marker_offset;
+
+	zassert_true(payload_end > payload_start);
+	image_size = payload_end - payload_start;
+	zassert_true(image_size <= sizeof(zephyr_guest_backing));
+	/* zephyr.bin omits BSS, so reset must clear the complete Guest RAM. */
+	memset(zephyr_guest_backing, 0, sizeof(zephyr_guest_backing));
+	memcpy(zephyr_guest_backing, zvisor_payload_zephyr_guest_start,
+	       image_size);
+	zassert_ok(zephyr_guest_cache_sync(zephyr_guest_backing,
+					 sizeof(zephyr_guest_backing)));
+	zassert_mem_equal(zephyr_guest_backing, zvisor_payload_zephyr_guest_start,
+			  image_size);
+
+	zephyr_guest_stage2_prepare();
+	vcpu_reset(ZVISOR_TEST_GUEST_ENTRY_GPA);
+
+	/* Zephyr reset's physical-timer disarm remains trapped at EL2. */
+	host_registers_save(&host);
+	vcpu_enter_until_sync();
+	host_registers_assert_restored(&host);
+	zassert_equal(ctx.exit.type, ARM64_VCPU_EXIT_SYNC);
+	zassert_equal(GET_ESR_EC(ctx.exit.esr), ARM64_ESR_EC_SYS64);
+	zassert_true(boot_cntp_disarm);
+	zassert_ok(zvisor_arm64_bootstrap_timer_exit(
+		&ctx, &boot_cntp_disarm));
+
+	/* The Guest then reaches main(), writes its marker, and traps its WFI. */
+	host_registers_save(&host);
+	vcpu_enter_until_sync();
+	host_registers_assert_restored(&host);
+	zassert_equal(ctx.exit.type, ARM64_VCPU_EXIT_SYNC);
+	zassert_equal(GET_ESR_EC(ctx.exit.esr), ARM64_ESR_EC_WFX);
+	marker_offset = ZVISOR_TEST_GUEST_MARKER_GPA - ZVISOR_TEST_GUEST_RAM_GPA;
+	zassert_equal(*(volatile uint32_t *)&zephyr_guest_backing[marker_offset],
+		      ZVISOR_TEST_GUEST_MARKER_VALUE);
+}
+
 #endif
 
 ZTEST_SUITE(arm64_vcpu, NULL, NULL, vcpu_before, vcpu_after, NULL);

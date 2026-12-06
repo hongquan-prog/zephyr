@@ -19,3 +19,7 @@ tests:
   arch.arm64.vcpu.xnx:
     extra_configs:
       - CONFIG_QEMU_EXTRA_FLAGS="-cpu max"
+  arch.arm64.vcpu.zvisor:
+    sysbuild: true
+    extra_configs:
+      - CONFIG_ZVISOR=y

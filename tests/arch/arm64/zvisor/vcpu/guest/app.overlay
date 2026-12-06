@@ -1,0 +1,65 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+&gic {
+	status = "disabled";
+};
+
+&its {
+	status = "disabled";
+};
+
+&{/timer} {
+	status = "disabled";
+};
+
+&uartclk {
+	status = "disabled";
+};
+
+&uart0 {
+	status = "disabled";
+};
+
+&flash0 {
+	status = "disabled";
+};
+
+&pcie {
+	status = "disabled";
+};
+
+&eth0 {
+	status = "disabled";
+};
+
+&fwcfg0 {
+	status = "disabled";
+};
+
+&ramfb0 {
+	status = "disabled";
+};
+
+&{/psci} {
+	status = "disabled";
+};
+
+&{/cpus/cpu@1} {
+	status = "disabled";
+};
+
+/* The last page of the 2 MiB Guest RAM holds the marker from guest_layout.h. */
+&sram0 {
+	reg = <0x0 0x40000000 0x0 0x001ff000>;
+};
+
+&{/chosen} {
+	/delete-property/ zephyr,console;
+	/delete-property/ zephyr,shell-uart;
+	/delete-property/ zephyr,flash;
+	/delete-property/ zephyr,pcie-controller;
+	/delete-property/ zephyr,display;
+};
