@@ -36,6 +36,10 @@
 #define ARM64_ESR_WFX_ISS_TI		BIT(0)
 
 #define ARM64_ESR_DABT_ISS_WNR		BIT(6)
+#define ARM64_ESR_DABT_ISS_DFSC_MASK	GENMASK(5, 0)
+#define ARM64_ESR_DABT_ISS_S1PTW		BIT(7)
+#define ARM64_ESR_DFSC_TRANSLATION_L0	0x04U
+#define ARM64_ESR_DFSC_TRANSLATION_L3	0x07U
 /*
  * Decode the following instruction syndrome fields only when ISV is set.
  */
