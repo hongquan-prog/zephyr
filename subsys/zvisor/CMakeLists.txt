@@ -27,9 +27,15 @@ execute_process(
 )
 
 zephyr_library_sources(
+    cpu.c
     vaddr.c
     payload.c
+    vcpu.c
+    vcpu_thread.c
     vdev.c
+    vm.c
+    vm_dt.c
+    zvisor.c
 )
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS

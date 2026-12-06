@@ -43,6 +43,12 @@ extern "C" {
  */
 bool zvisor_vms_accessible(void);
 
+/** Return whether the Host has released vCPU threads for Guest entry. */
+bool zvisor_guest_entry_released(void);
+
+/** Release vCPU threads waiting for the Host to allow Guest entry. */
+void zvisor_vcpu_threads_boot_complete(void);
+
 /**
  * @brief Prepare one VM before publishing the static VM set.
  *
@@ -91,15 +97,14 @@ uint32_t zvisor_vm_active_ops(const struct zvisor_vm *vm);
  */
 
 /**
- * @brief Latch a fault on a running VM and quiesce it when possible.
+ * @brief Complete a latched fault once the reporting vCPU has parked.
  *
- * Sets the fault latch, requests every vCPU thread to stop, and transitions
- * the VM to @ref ZVISOR_VM_FAULTED immediately if the control mutex is
- * uncontended; otherwise delegates quiescence to the active lifecycle owner.
+ * The current lifecycle owner handles quiescence if the control mutex is busy.
  *
- * @param vm Target VM; ignored when NULL or uninitialized.
+ * @param vm Target VM.
+ * @param deadline Deadline for quiescing the VM.
  */
-void zvisor_vm_fault(const struct zvisor_vm *vm);
+void zvisor_vm_fault_try_finish(const struct zvisor_vm *vm, k_timepoint_t deadline);
 
 /**
  * @brief Latch a fault and stop request on a running VM without blocking.
@@ -131,20 +136,29 @@ int zvisor_vm_fault_finish(const struct zvisor_vm *vm);
 /**
  * @brief Request an asynchronous Guest-initiated VM power transition.
  *
- * Closes operation admission, requests every vCPU thread to stop, and
- * schedules the requested power off or reset on the system workqueue so the
- * calling vCPU thread can park without deadlocking quiescence.
+ * Closes operation admission and requests every vCPU thread to stop. The
+ * boot vCPU thread completes the transition after acknowledging its stop.
  *
  * @param vm Target VM.
  * @param action Requested power transition (@ref ZVISOR_VM_POWER_OFF or
  *        @ref ZVISOR_VM_POWER_RESET).
  *
- * @retval true A new power action was latched and scheduled.
+ * @retval true A new power action was latched.
  * @retval false @p vm is invalid, not running, already stopping/faulted, or
  *         already has a pending power action.
  */
 bool zvisor_vm_power_request(const struct zvisor_vm *vm,
 			     enum zvisor_vm_power_action action);
+
+/**
+ * @brief Process a pending power request from the parked boot vCPU thread.
+ *
+ * @param vm VM owned by the calling boot vCPU.
+ *
+ * @retval true The request was handled or no request remains.
+ * @retval false Retry when the lifecycle owner wakes the boot vCPU.
+ */
+bool zvisor_vm_power_finish(const struct zvisor_vm *vm);
 
 /** @} */
 
