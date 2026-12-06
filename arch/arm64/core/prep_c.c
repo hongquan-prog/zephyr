@@ -22,6 +22,8 @@
 #include <zephyr/arch/common/init.h>
 #include <zephyr/sys/util.h>
 
+#include <errno.h>
+
 #include "boot.h"
 #include "kernel_arch_func.h"
 
@@ -30,6 +32,27 @@ __weak void z_arm64_mm_init(bool is_primary_core) { }
 #ifdef CONFIG_FWARGS_HANDLER_HOOK
 __noinit uintptr_t z_arm64_fwargs[4];
 #endif
+
+/*
+ * Report the logical CPU running at @p phys. The single-CPU build has no CPU
+ * map to consult, so it compares the requested affinity with the boot MPIDR.
+ */
+int arch_cpu_phys_to_logical(uint64_t phys, unsigned int *cpu)
+{
+	if (cpu == NULL) {
+		return -EINVAL;
+	}
+
+#ifdef CONFIG_SMP
+	return arch_cpu_smp_phys_to_logical(phys, cpu);
+#else
+	if (phys != MPIDR_TO_CORE(GET_MPIDR())) {
+		return -ENOENT;
+	}
+	*cpu = 0U;
+	return 0;
+#endif
+}
 
 /**
  *

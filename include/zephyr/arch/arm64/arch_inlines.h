@@ -34,6 +34,8 @@ static ALWAYS_INLINE void arch_current_thread_set(struct k_thread *thread)
 }
 #endif
 
+int arch_cpu_phys_to_logical(uint64_t phys, unsigned int *cpu);
+
 /* Note: keep in sync with `get_cpu` in arch/arm64/core/macro_priv.inc */
 static ALWAYS_INLINE _cpu_t *arch_curr_cpu(void)
 {

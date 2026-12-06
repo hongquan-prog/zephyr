@@ -15,12 +15,18 @@
 #ifndef _ASMLANGUAGE
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <zephyr/toolchain.h>
 
 extern void *_vector_table[];
 extern void __start(void);
 extern void z_arm64_mm_init(bool is_primary_core);
 extern FUNC_NORETURN void arch_secondary_cpu_init(void);
+
+#ifdef CONFIG_SMP
+/* Logical CPU lookup implemented next to the SMP CPU map. */
+int arch_cpu_smp_phys_to_logical(uint64_t phys, unsigned int *cpu);
+#endif
 
 #if defined(CONFIG_MP_MAX_NUM_CPUS) && (CONFIG_MP_MAX_NUM_CPUS > 1)
 /* True when this core won the multi-core reset vote. */
