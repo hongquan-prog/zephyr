@@ -35,6 +35,10 @@
 #include "zvisor/switch.h"
 #endif
 
+#if defined(CONFIG_ZVISOR_ARM64)
+void zvisor_arch_secondary_cpu_init(void);
+#endif
+
 #define INV_MPID	UINT64_MAX
 
 #define SGI_SCHED_IPI	0
@@ -251,6 +255,9 @@ FUNC_NORETURN void arch_secondary_cpu_init(void)
 #ifdef CONFIG_SMP
 #if !defined(CONFIG_ARM_CUSTOM_INTERRUPT_CONTROLLER)
 	arm_gic_secondary_init();
+#if defined(CONFIG_ZVISOR_ARM64)
+	zvisor_arch_secondary_cpu_init();
+#endif
 
 	irq_enable(SGI_SCHED_IPI);
 #ifdef CONFIG_USERSPACE

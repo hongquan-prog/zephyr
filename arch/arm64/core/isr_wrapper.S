@@ -68,6 +68,24 @@ SECTION_FUNC(TEXT, _isr_wrapper)
 	/* Preserve original IAR value */
 	str	x0, [sp, #-16]!
 
+#if defined(CONFIG_ZVISOR_ARM64)
+	/* Only SPIs (32..1019) can be routed; skip local and spurious INTIDs. */
+	cmp	x0, #GIC_SPI_INT_BASE
+	b.lo	2f
+	cmp	x0, #1020
+	b.hs	2f
+	/* A routed Guest interrupt owns its EOI and skips Host dispatch. */
+	bl	zvisor_arm64_irq_enter
+	tbz	w0, #0, 2f
+	add	sp, sp, #16
+#ifdef CONFIG_TRACING
+	bl	sys_trace_isr_exit
+#endif
+	b	z_arm64_irq_done
+2:
+	ldr	x0, [sp]
+#endif
+
 #if CONFIG_GIC_VER == 2 && defined(CONFIG_SMP)
 	/* Mask out GICC_IAR.CPUID [12:10] */
 	bic	x0, x0, #0x1c00

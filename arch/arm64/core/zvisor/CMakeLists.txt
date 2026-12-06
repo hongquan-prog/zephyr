@@ -16,3 +16,7 @@ if(CONFIG_ARM64_VCPU)
   )
   zephyr_library_sources(switch.c switch.S sysreg.c)
 endif()
+
+if(CONFIG_ZVISOR_ARM64)
+  zephyr_library_sources(arm64.c virq.c trap.c mmio.c psci.c)
+endif()
