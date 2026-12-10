@@ -138,3 +138,38 @@ ZTEST(virtiofs, test_unlink)
 	zassert_ok(fs_unlink(PATH("victim")), "unlink failed");
 	zassert_not_equal(fs_stat(PATH("victim"), &stat), 0, "file still present after unlink");
 }
+
+/* A short read or read at EOF must not overwrite bytes past the data returned
+ * by the device.
+ */
+ZTEST(virtiofs, test_short_read_preserves_tail)
+{
+	static const uint8_t payload[] = {'a', 'b', 'c', 'd'};
+	uint8_t buf[64];
+	uint8_t expected_tail[sizeof(buf)];
+	struct fs_file_t file;
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, PATH("short_read"), FS_O_CREATE | FS_O_RDWR),
+		   "open for write failed");
+	zassert_equal(fs_write(&file, payload, sizeof(payload)), sizeof(payload), "short write");
+	zassert_ok(fs_close(&file), "close after write failed");
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, PATH("short_read"), FS_O_READ), "open for read failed");
+
+	memset(buf, 0xAA, sizeof(buf));
+	memset(expected_tail, 0xAA, sizeof(expected_tail));
+	zassert_equal(fs_read(&file, buf, sizeof(buf)), sizeof(payload),
+		      "unexpected short read length");
+	zassert_mem_equal(buf, payload, sizeof(payload), "short read data mismatch");
+	zassert_mem_equal(buf + sizeof(payload), expected_tail, sizeof(buf) - sizeof(payload),
+			  "short read overwrote untouched buffer tail");
+
+	memset(buf, 0x55, sizeof(buf));
+	memset(expected_tail, 0x55, sizeof(expected_tail));
+	zassert_equal(fs_read(&file, buf, sizeof(buf)), 0, "expected EOF");
+	zassert_mem_equal(buf, expected_tail, sizeof(buf), "EOF read overwrote destination buffer");
+
+	zassert_ok(fs_close(&file), "close after read failed");
+}

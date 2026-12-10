@@ -7,6 +7,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/util.h>
 #include <errno.h>
 #include <string.h>
 #include "virtiofs.h"
@@ -209,11 +210,22 @@ static int virtiofs_send_receive_checked(const struct device *dev, uint16_t virt
 	k_sem_take(&cb_arg.sem, K_FOREVER);
 	*used_len = cb_arg.used_len;
 
-	/* Propagate whatever the device wrote back to the caller's buffers. */
-	offset = 0;
-	for (uint16_t i = 0; i < bufs_size; i++) {
+	/*
+	 * Propagate only the bytes actually written by the device back to the
+	 * caller's device-writable buffers, preserving any untouched tail on
+	 * short replies or EOF.
+	 */
+	uint32_t remaining = cb_arg.used_len;
+
+	offset = 0U;
+	for (uint16_t i = 0U; i < bufs_size && remaining > 0U; i++) {
 		if (i >= device_readable) {
-			memcpy(bufs[i].addr, bounce + offset, bufs[i].len);
+			uint32_t to_copy = MIN(remaining, bufs[i].len);
+
+			if (to_copy > 0U) {
+				memcpy(bufs[i].addr, bounce + offset, to_copy);
+				remaining -= to_copy;
+			}
 		}
 		offset += bufs[i].len;
 	}
