@@ -213,10 +213,16 @@ static int virtiofs_send_receive_checked(const struct device *dev, uint16_t virt
 	k_sem_take(&cb_arg.sem, K_FOREVER);
 	*used_len = cb_arg.used_len;
 
+	size_t remaining = *used_len;
+
 	for (uint16_t i = device_readable; i < bufs_size; i++) {
-		if (mapped_bufs[i].addr != bufs[i].addr && bufs[i].len > 0U) {
-			memcpy(bufs[i].addr, mapped_bufs[i].addr, bufs[i].len);
+		size_t written = MIN((size_t)bufs[i].len, remaining);
+
+		if (mapped_bufs[i].addr != bufs[i].addr && written > 0U) {
+			memcpy(bufs[i].addr, mapped_bufs[i].addr, written);
 		}
+
+		remaining -= written;
 	}
 
 	k_free(bounce);
