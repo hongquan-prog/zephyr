@@ -1193,7 +1193,8 @@ static uint64_t get_tcr(int el)
 	return tcr;
 }
 
-#if defined(CONFIG_ARM64_KERNEL_EL2) || defined(CONFIG_SMP)
+#if defined(CONFIG_ARM64_KERNEL_EL2) || defined(CONFIG_SMP) || \
+	(defined(CONFIG_MP_MAX_NUM_CPUS) && (CONFIG_MP_MAX_NUM_CPUS > 1))
 #ifdef CONFIG_ARM_PAC
 __attribute__((target("branch-protection=none")))
 #endif
@@ -1229,19 +1230,31 @@ static ALWAYS_INLINE void invalidate_boot_stack(void)
 
 	__asm__ volatile("mov %0, sp" : "=r"(sp));
 
-	if (sp <= stacks_base) {
-		return;
+	if (sp > stacks_base) {
+		/* sp - 1: an empty stack has sp at its slot top, i.e. the next slot's base */
+		i = (sp - 1U - stacks_base) / sizeof(z_interrupt_stacks[0]);
+		if (i < ARRAY_SIZE(z_interrupt_stacks)) {
+			boot_dcache_invd_range((uintptr_t)z_interrupt_stacks[i],
+					       (uintptr_t)z_interrupt_stacks[i] +
+					       sizeof(z_interrupt_stacks[i]));
+			return;
+		}
 	}
 
-	/* sp - 1: an empty stack has sp at its slot top, i.e. the next slot's base */
-	i = (sp - 1U - stacks_base) / sizeof(z_interrupt_stacks[0]);
-	if (i >= ARRAY_SIZE(z_interrupt_stacks)) {
-		return;
-	}
+#if defined(CONFIG_MP_MAX_NUM_CPUS) && (CONFIG_MP_MAX_NUM_CPUS > 1)
+	uintptr_t base;
+	uintptr_t top;
 
-	boot_dcache_invd_range((uintptr_t)z_interrupt_stacks[i],
-			       (uintptr_t)z_interrupt_stacks[i] +
-			       sizeof(z_interrupt_stacks[i]));
+	if (arm64_cpu_boot_stack_range(&base, &top) && sp >= base && sp < top) {
+		/*
+		 * Custom boot stacks passed to arch_cpu_start() live outside
+		 * z_interrupt_stacks; invalidate the full [base, top) range so
+		 * cache-line-aligned kernel stacks do not trigger partial-line
+		 * writebacks over the active uncached boot frame.
+		 */
+		boot_dcache_invd_range(base, top);
+	}
+#endif
 }
 #endif
 
@@ -1291,7 +1304,8 @@ static void enable_mmu_el1(struct arm_mmu_ptables *ptables, unsigned int flags)
 	/* Ensure these changes are seen before MMU is enabled */
 	barrier_isync_fence_full();
 
-#if defined(CONFIG_SMP)
+#if defined(CONFIG_SMP) || \
+	(defined(CONFIG_MP_MAX_NUM_CPUS) && (CONFIG_MP_MAX_NUM_CPUS > 1))
 	/* Must happen before the data cache turns on below */
 	invalidate_boot_stack();
 #endif

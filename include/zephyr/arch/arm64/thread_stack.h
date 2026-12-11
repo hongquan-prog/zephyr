@@ -25,7 +25,8 @@
 #define Z_ARM64_K_STACK_BASE_ALIGN		MEM_DOMAIN_ALIGN_AND_SIZE
 #else
 #define Z_ARM64_STACK_GUARD_SIZE		0
-#if defined(CONFIG_ARM64_KERNEL_EL2) || defined(CONFIG_SMP)
+#if defined(CONFIG_ARM64_KERNEL_EL2) || defined(CONFIG_SMP) || \
+	(defined(CONFIG_MP_MAX_NUM_CPUS) && (CONFIG_MP_MAX_NUM_CPUS > 1))
 /* EL2 and secondary cores invalidate their boot stack, which must own whole lines */
 #define Z_ARM64_K_STACK_BASE_ALIGN		L1_CACHE_BYTES
 #else

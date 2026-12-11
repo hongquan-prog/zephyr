@@ -28,10 +28,10 @@ extern FUNC_NORETURN void arch_secondary_cpu_init(void);
 int arch_cpu_smp_phys_to_logical(uint64_t phys, unsigned int *cpu);
 #endif
 
-#if defined(CONFIG_MP_MAX_NUM_CPUS) && (CONFIG_MP_MAX_NUM_CPUS > 1)
 /* True when this core won the multi-core reset vote. */
 bool arm64_cpu_boot_is_primary(void);
-#endif
+/* Return the active secondary boot stack range [base, top) if valid. */
+bool arm64_cpu_boot_stack_range(uintptr_t *base, uintptr_t *top);
 
 #endif /* _ASMLANGUAGE */
 

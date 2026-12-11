@@ -71,6 +71,8 @@ struct boot_params {
 	void *arg;
 	int cpu_num;
 	uint64_t primary_mpid;
+	uintptr_t stack_base;
+	uintptr_t stack_top;
 };
 
 /* Offsets used in reset.S */
@@ -122,6 +124,20 @@ bool arm64_cpu_boot_is_primary(void)
 	return MPIDR_TO_CORE(GET_MPIDR()) == arm64_cpu_boot_params.primary_mpid;
 }
 
+bool arm64_cpu_boot_stack_range(uintptr_t *base, uintptr_t *top)
+{
+	uintptr_t stack_base = arm64_cpu_boot_params.stack_base;
+	uintptr_t stack_top = arm64_cpu_boot_params.stack_top;
+
+	if (stack_base == 0U || stack_top <= stack_base) {
+		return false;
+	}
+
+	*base = stack_base;
+	*top = stack_top;
+	return true;
+}
+
 /* Called from Zephyr initialization */
 void arch_cpu_start(int cpu_num, k_thread_stack_t *stack, int sz,
 		    arch_cpustart_t fn, void *arg)
@@ -145,10 +161,23 @@ void arch_cpu_start(int cpu_num, k_thread_stack_t *stack, int sz,
 		"The count of CPU Cores nodes in dts is not equal to CONFIG_MP_MAX_NUM_CPUS\n");
 #endif
 
+	arm64_cpu_boot_params.stack_base = (uintptr_t)K_KERNEL_STACK_BUFFER(stack);
+	arm64_cpu_boot_params.stack_top = arm64_cpu_boot_params.stack_base + sz;
 	arm64_cpu_boot_params.sp = K_KERNEL_STACK_BUFFER(stack) + sz;
 	arm64_cpu_boot_params.fn = fn;
 	arm64_cpu_boot_params.arg = arg;
 	arm64_cpu_boot_params.cpu_num = cpu_num;
+
+	/*
+	 * The secondary core uses this stack before enabling the MMU and data
+	 * cache, so clean and invalidate any dirty cache lines covering it
+	 * before releasing the core.
+	 */
+	if (arch_dcache_flush_and_invd_range(K_KERNEL_STACK_BUFFER(stack),
+					     sz) != 0) {
+		printk("Failed to flush the boot stack to memory\n");
+		k_panic();
+	}
 
 	for (; i < cpu_count; i++) {
 		if (cpu_node_list[i] == primary_core_mpid) {
