@@ -952,17 +952,22 @@ def check_guest(edt: edtlib.EDT, vm: VM, config: dict[str, str]) -> None:
     nodes = {node.path: node for node in enabled_nodes(vm.tree)}
     _check_guest_cpus(edt, vm, nodes["/cpus"], config)
     count = len(vm.vcpus)
-    if (config.get("CONFIG_SMP", "n") == "y") != (count > 1):
-        raise ValueError(f"CONFIG_SMP differs from the assignment of {count} vCPUs")
+    smp = config.get("CONFIG_SMP") == "y"
+    if smp and count < 2:
+        raise ValueError("CONFIG_SMP requires at least two assigned vCPUs")
     if int(config["CONFIG_MP_MAX_NUM_CPUS"], 0) != count:
         raise ValueError(f"CONFIG_MP_MAX_NUM_CPUS must equal {count}")
+    # A non-SMP Guest can start secondary CPUs directly with arch_cpu_start().
+    has_psci = any(dev.model.startswith("arm,psci") for dev in vm.devices)
+    if count > 1 and not smp and not has_psci:
+        raise ValueError("A multi-vCPU Guest without CONFIG_SMP requires PSCI")
     if (
         count > 1
-        and any(dev.model.startswith("arm,psci") for dev in vm.devices)
+        and has_psci
         and (config.get("CONFIG_PM_CPU_OPS") != "y" or config.get("CONFIG_PM_CPU_OPS_PSCI") != "y")
     ):
         raise ValueError(
-            "SMP Guest with PSCI requires CONFIG_PM_CPU_OPS=y and CONFIG_PM_CPU_OPS_PSCI=y"
+            "Multi-vCPU Guest with PSCI requires CONFIG_PM_CPU_OPS=y and CONFIG_PM_CPU_OPS_PSCI=y"
         )
 
     if config.get("CONFIG_XIP") == "y":

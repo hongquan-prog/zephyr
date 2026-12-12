@@ -138,6 +138,16 @@ def test_guest_overlay_mismatch(tmp_path, app, changes, error):
         validate.check_guest(edt, resources.vms[0], settings)
 
 
+def test_guest_manual_cpu_start(tmp_path):
+    resources, edt, settings = example(tmp_path, MULTI_VM)
+    settings.pop("CONFIG_SMP")
+    validate.check_guest(edt, resources.vms[0], settings)
+
+    settings.pop("CONFIG_PM_CPU_OPS_PSCI")
+    with pytest.raises(ValueError, match="CONFIG_PM_CPU_OPS_PSCI"):
+        validate.check_guest(edt, resources.vms[0], settings)
+
+
 def test_guest_inherits_timebase(tmp_path):
     resources, edt, settings = example(
         tmp_path,
