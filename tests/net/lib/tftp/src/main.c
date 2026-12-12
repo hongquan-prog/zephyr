@@ -52,7 +52,7 @@ LOG_MODULE_REGISTER(tftp_client_test, LOG_LEVEL_INF);
 #define WRAP_LAST_LEN    4U
 #define WRAP_TOTAL_LEN   (WRAP_FULL_BLOCKS * TFTP_BLOCK_SIZE + WRAP_LAST_LEN)
 
-static K_THREAD_STACK_DEFINE(server_stack, 2048);
+static K_THREAD_STACK_DEFINE(server_stack, 2048 + CONFIG_TEST_EXTRA_STACK_SIZE);
 static struct k_thread server_thread;
 
 static struct tftpc client;
