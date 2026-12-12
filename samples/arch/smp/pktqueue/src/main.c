@@ -34,11 +34,6 @@ static struct k_thread qthread[QUEUE_NUM];
 struct k_mutex sender_queue_mtx[QUEUE_NUM];
 struct k_mutex receiver_queue_mtx[QUEUE_NUM];
 
-/* Variable which indicates the amount of processed queues */
-int queues_remain = QUEUE_NUM;
-/* Variable to define current queue in thread */
-int current_queue;
-
 /* Array of packet header descriptors */
 struct phdr_desc descriptors[QUEUE_NUM][SIZE_OF_QUEUE];
 
@@ -50,8 +45,6 @@ uint8_t headers[QUEUE_NUM][SIZE_OF_QUEUE][SIZE_OF_HEADER];
 
 static K_THREAD_STACK_ARRAY_DEFINE(tstack, THREADS_NUM*QUEUE_NUM, STACK_SIZE);
 static K_THREAD_STACK_ARRAY_DEFINE(qstack, QUEUE_NUM, STACK_SIZE);
-
-K_MUTEX_DEFINE(fetch_queue_mtx);
 
 /* Function for initializing "sender" packet header queue */
 void init_datagram_queue(struct phdr_desc_queue *queue, int queue_num)
@@ -91,7 +84,7 @@ void test_thread(void *arg1, void *arg2, void *arg3)
 	struct phdr_desc_queue *sender_queue = (struct phdr_desc_queue *)arg1;
 	struct phdr_desc_queue *receiver_queue = (struct phdr_desc_queue *)arg2;
 	struct phdr_desc *qin_ptr = NULL;
-	int queue_num = *(int *)arg3;
+	int queue_num = POINTER_TO_INT(arg3);
 
 	/* Fetching one queue */
 	uint16_t crc, crc_orig;
@@ -121,43 +114,20 @@ void test_thread(void *arg1, void *arg2, void *arg3)
 /* Thread that processes one pair of sender/receiver queue */
 void queue_thread(void *arg1, void *arg2, void *arg3)
 {
-	ARG_UNUSED(arg1);
-	ARG_UNUSED(arg2);
-	ARG_UNUSED(arg3);
-
-	int queue_num;
-
-	/* Fetching one queue */
-	k_mutex_lock(&fetch_queue_mtx, K_FOREVER);
-	queue_num = current_queue;
-	current_queue++;
-	k_mutex_unlock(&fetch_queue_mtx);
+	int queue_num = POINTER_TO_INT(arg3);
 
 	for (int i = 0; i < THREADS_NUM; i++) {
-		k_thread_create(&tthread[i+THREADS_NUM*queue_num],
-			tstack[i+THREADS_NUM*queue_num], STACK_SIZE,
-			test_thread,
-			(void *)&sender[queue_num],
-			(void *)&receiver[queue_num], (void *)&queue_num,
-			K_PRIO_PREEMPT(10), 0, K_NO_WAIT);
-	}
+		int idx = i + THREADS_NUM * queue_num;
 
-	/* Wait until sender queue is not empty */
-	while (sender[queue_num].count != 0) {
-		k_sleep(K_MSEC(1));
+		k_thread_create(&tthread[idx], tstack[idx], STACK_SIZE, test_thread,
+				arg1, arg2, arg3, K_PRIO_PREEMPT(10), 0, K_NO_WAIT);
 	}
-
-	/* Decrementing queue counter */
-	k_mutex_lock(&fetch_queue_mtx, K_FOREVER);
-	queues_remain--;
-	k_mutex_unlock(&fetch_queue_mtx);
 }
 
 int main(void)
 {
 	uint32_t start_time, stop_time, cycles_spent, nanoseconds_spent;
 
-	current_queue = 0;
 	printk("Simulating IP header validation on multiple cores.\n");
 	printk("Each of %d parallel queues is processed by %d threads"
 		" on %d cores and contain %d packet headers.\n",
@@ -178,12 +148,23 @@ int main(void)
 		k_thread_create(&qthread[i], qstack[i], STACK_SIZE,
 				queue_thread,
 				(void *)&sender[i], (void *)&receiver[i],
-				(void *)&i, K_PRIO_PREEMPT(11), 0, K_NO_WAIT);
+				INT_TO_POINTER(i), K_PRIO_PREEMPT(11), 0, K_NO_WAIT);
 	}
 
-	/* Wait until all queues are not processed */
-	while (queues_remain > 0) {
-		k_sleep(K_MSEC(1));
+	/* All workers must exist before we can join them. */
+	for (size_t i = 0; i < ARRAY_SIZE(qthread); i++) {
+		if (k_thread_join(&qthread[i], K_FOREVER) != 0) {
+			printk("RESULT: FAIL\nCould not join queue thread\n");
+			return 1;
+		}
+	}
+
+	/* An empty sender queue can still have packets in flight. */
+	for (size_t i = 0; i < ARRAY_SIZE(tthread); i++) {
+		if (k_thread_join(&tthread[i], K_FOREVER) != 0) {
+			printk("RESULT: FAIL\nCould not join worker thread\n");
+			return 1;
+		}
 	}
 
 	/* Capture final time stamp */
