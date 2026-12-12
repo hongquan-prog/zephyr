@@ -26,8 +26,8 @@ BUILD_ASSERT(NUM_THREAD <= MAX_NUM_THREAD);
 /* Semaphore on which Ztest thread wait */
 static K_SEM_DEFINE(sema2, 0, NUM_THREAD);
 
-/* Semaphore on which application threads wait */
-static K_SEM_DEFINE(sema3, 0, NUM_THREAD);
+/* A worker must not take another worker's release for the next round. */
+static struct k_sem resume[NUM_THREAD];
 
 static int thread_idx;
 static struct k_thread t[NUM_THREAD];
@@ -51,7 +51,7 @@ static void thread_tslice(void *p1, void *p2, void *p3)
 		/* Release CPU and give chance to Ztest thread to run */
 		k_sem_give(&sema2);
 		/* Wait for release of semaphore from Ztest thread */
-		k_sem_take(&sema3, K_FOREVER);
+		zassert_ok(k_sem_take(&resume[idx], K_FOREVER));
 	}
 
 }
@@ -79,6 +79,7 @@ ZTEST(threads_scheduling, test_priority_scheduling)
 
 	/* Create Threads with different Priority */
 	for (int i = 0; i < NUM_THREAD; i++) {
+		zassert_ok(k_sem_init(&resume[i], 0, 1));
 		tid[i] = k_thread_create(&t[i], tstacks[i], STACK_SIZE,
 					 thread_tslice, INT_TO_POINTER(i), NULL, NULL,
 					 K_PRIO_PREEMPT(BASE_PRIORITY + i), 0,
@@ -91,12 +92,9 @@ ZTEST(threads_scheduling, test_priority_scheduling)
 		for (int i = 0; i < NUM_THREAD; i++) {
 			k_sem_take(&sema2, K_FOREVER);
 		}
-		/* Delay to give chance to last thread to run */
-		k_sleep(K_MSEC(1));
-
-		/* Giving Chance to other threads to run */
+		/* The last worker may still be returning from k_sem_give(). */
 		for (int i = 0; i < NUM_THREAD; i++) {
-			k_sem_give(&sema3);
+			k_sem_give(&resume[i]);
 		}
 		count++;
 	}
