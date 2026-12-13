@@ -203,7 +203,7 @@ uint32_t zvisor_vm_active_ops(const struct zvisor_vm *vm)
 /*
  * Resolve the physical CPU assigned to every vCPU to a Zephyr logical CPU and
  * store the immutable mapping in the VM runtime. An unavailable CPU leaves the
- * entry invalid; the VM create path rejects it.
+ * entry invalid so CPU validation rejects the assignment before publication.
  */
 static int vm_resolve_cpus(const struct zvisor_vm *vm)
 {
@@ -446,26 +446,10 @@ static int vm_control(const struct zvisor_vm *vm,
 static int vm_create_locked(const struct zvisor_vm *vm)
 {
 	const char *phase = "virtual device creation";
-	bool unresolved = false;
 	int ret;
 
 	if (zvisor_vm_state_get(vm) != ZVISOR_VM_DEFINED) {
 		return -EALREADY;
-	}
-	for (size_t i = 0U; i < vm->config->vcpu_count; i++) {
-		if (vm->config->vcpus[i].data->lcpu == ZVISOR_LCPU_NONE) {
-			unresolved = true;
-			break;
-		}
-	}
-	if (unresolved) {
-		/* A delayed SMP boot can make an assigned CPU available after
-		 * initialization. Retry only while an assigned vCPU is unresolved.
-		 */
-		ret = vm_resolve_cpus(vm);
-		if (ret != 0) {
-			return ret;
-		}
 	}
 	ret = vm_cpu_mapping_ready(vm);
 	if (ret != 0) {

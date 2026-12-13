@@ -95,6 +95,9 @@ typedef void (*zvisor_vm_foreach_cb_t)(const struct zvisor_vm *vm,
 /**
  * @brief Return the result of ZVisor system initialization.
  *
+ * Bring all assigned CPUs online before ZVisor initializes. An unavailable
+ * CPU prevents publication of the entire VM set.
+ *
  * @retval 0 System initialization and any enabled automatic VM startup succeeded.
  * @retval -EINPROGRESS System initialization has not completed yet.
  * @retval <0 Negative errno recorded when system initialization failed.
@@ -107,7 +110,7 @@ int zvisor_boot_status_get(void);
  * Each set bit identifies an online CPU outside the static Guest assignments.
  * Bind new Host threads to one of these CPUs before starting them.
  *
- * @return The CPU mask, or zero before successful initialization or when
+ * @return The CPU mask, or zero before the VM set is published or when
  *         all CPUs are assigned to Guests.
  */
 uint32_t zvisor_host_cpu_mask_get(void);
@@ -168,13 +171,12 @@ int zvisor_vm_status_get(const struct zvisor_vm *vm,
  * @retval -EINVAL Invalid VM or vCPU configuration.
  * @retval -ENODEV @p vm is not published or a virtual device is unavailable.
  * @retval -EALREADY The VM is not in @ref ZVISOR_VM_DEFINED.
- * @retval -ENOENT A vCPU physical CPU is unavailable; retry after bringing it online.
  * @retval -EACCES The payload cannot be loaded into private RAM.
  * @retval -ENOSPC Stage-2 table or virtual interrupt capacity is exhausted.
  * @retval -EEXIST A vCPU thread slot is already assigned.
  * @retval -EBUSY A physical interrupt route or vCPU thread is in use.
  * @retval -ENOTSUP The architecture backend does not support the request.
- * @retval -ERANGE A Guest or Host address or time slice cannot be represented.
+ * @retval -ERANGE A Guest or Host address cannot be represented.
  * @retval -EIO Copying the Guest payload failed.
  */
 int zvisor_vm_create(const struct zvisor_vm *vm);
