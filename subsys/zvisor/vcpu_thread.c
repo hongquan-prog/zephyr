@@ -197,8 +197,8 @@ void zvisor_vcpu_threads_boot_complete(void)
 
 static void thread_signal_stop(struct zvisor_vcpu_thread *thread)
 {
-	/* Before handoff, cancel only this CPU's wait during startup rollback. */
-	if (!atomic_get(&entry_released) && thread->kernel_started) {
+	/* The release flag can be visible before the boot event reaches waiters. */
+	if (thread->kernel_started) {
 		(void)k_event_post(&boot_event, BIT(thread->owner->data->lcpu));
 	}
 	(void)k_event_post(&thread->events, ZVISOR_VCPU_THREAD_EVENT_STOP);
