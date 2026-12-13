@@ -873,81 +873,9 @@ int zvisor_arch_cpu_phys_to_logical(uint64_t phys, unsigned int *cpu)
 	return arch_cpu_phys_to_logical(phys, cpu);
 }
 
-#define ARM64_GICD_IROUTER_IRM BIT64(31)
-
-BUILD_ASSERT(CONFIG_MP_MAX_NUM_CPUS <= 32, "CPU policy masks hold at most 32 CPUs");
-
-static const uint64_t arm64_cpu_ids[] = {
-	DT_FOREACH_CHILD_STATUS_OKAY_SEP(DT_PATH(cpus), DT_REG_ADDR, (,))
-};
-
-static bool arm64_passthrough_irq(uint32_t intid)
+void zvisor_arch_timer_cpu_set(unsigned int cpu)
 {
-	STRUCT_SECTION_FOREACH(zvisor_vm, vm) {
-		for (size_t i = 0U; i < vm->config->passthrough_count; i++) {
-			if (vm->config->passthroughs[i].host_irq == intid) {
-				return true;
-			}
-		}
-	}
-	return zvisor_irq_route_reserved(intid);
-}
-
-/* Move a Host SPI unless it targets a Host service CPU or a foreign PE. */
-static bool arm64_host_spi_select(uint32_t intid, uint64_t route, void *user_data)
-{
-	const uint32_t *service = user_data;
-	unsigned int cpu;
-
-	if (arm64_passthrough_irq(intid)) {
-		return false;
-	}
-	if ((route & ARM64_GICD_IROUTER_IRM) != 0ULL) {
-		return true;
-	}
-	if (arch_cpu_phys_to_logical(route & MPIDR_AFF_MASK, &cpu) != 0) {
-		return false;
-	}
-	return (*service & BIT(cpu)) == 0U;
-}
-
-int zvisor_arch_cpu_policy_init(uint32_t online, uint32_t guest_mask, unsigned int timer_cpu)
-{
-	uint32_t service = online & ~guest_mask;
-	uint64_t affinity = UINT64_MAX;
-	size_t moved;
-
-	if (timer_cpu >= CONFIG_MP_MAX_NUM_CPUS || (online & BIT(timer_cpu)) == 0U ||
-	    (guest_mask & ~online) != 0U) {
-		return -EINVAL;
-	}
-	if (service == 0U) {
-		/* The timer CPU also runs a Guest and keeps the EL2 services. */
-		service = BIT(timer_cpu);
-	} else if ((service & BIT(timer_cpu)) == 0U) {
-		return -EINVAL;
-	}
-	z_arm64_el2_timer_cpu_set(timer_cpu);
-	if (online == BIT(timer_cpu) || guest_mask == 0U) {
-		return 0;
-	}
-
-	for (size_t i = 0U; i < ARRAY_SIZE(arm64_cpu_ids); i++) {
-		unsigned int cpu;
-
-		if (arch_cpu_phys_to_logical(arm64_cpu_ids[i], &cpu) == 0 &&
-		    cpu == timer_cpu) {
-			affinity = arm64_cpu_ids[i];
-			break;
-		}
-	}
-	if (affinity == UINT64_MAX) {
-		return -ENOENT;
-	}
-	moved = gicv3_virt_spi_route_enabled(affinity, arm64_host_spi_select, &service);
-	LOG_DBG("timer CPU %u, Guest CPUs %#x, %zu Host SPIs moved",
-		timer_cpu, guest_mask, moved);
-	return 0;
+	z_arm64_el2_timer_cpu_set(cpu);
 }
 
 void zvisor_arch_vcpu_init(const struct zvisor_vcpu *vcpu)

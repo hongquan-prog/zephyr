@@ -34,11 +34,21 @@ static size_t output_size;
 static uint8_t *guest_page;
 
 #ifdef CONFIG_TRACING_USER
+static atomic_t premature_mask;
+
 /* Ztest creates a fresh runner for each test with the kernel's CPU0 default. */
 void sys_trace_thread_create_user(struct k_thread *thread);
 void sys_trace_thread_create_user(struct k_thread *thread)
 {
-	if (zvisor_host_cpu_mask_get() == BIT(1)) {
+	uint32_t hosts = zvisor_host_cpu_mask_get();
+
+	if (zvisor_boot_status_get() == -EINPROGRESS) {
+		if (hosts != 0U) {
+			atomic_set(&premature_mask, 1);
+		}
+		return;
+	}
+	if (hosts == BIT(1)) {
 		(void)k_thread_cpu_pin(thread, 1);
 	}
 }
@@ -110,6 +120,9 @@ static void *setup(void)
 	WAIT_FOR(shell_ready(sh), 20000, k_msleep(1));
 	zassert_true(shell_ready(sh));
 	zassert_equal(zvisor_boot_status_get(), 0);
+#ifdef CONFIG_TRACING_USER
+	zassert_false(atomic_get(&premature_mask), "Host CPUs exposed during startup");
+#endif
 	zassert_true(zvisor_host_cpu_mask_get() & BIT(arch_curr_cpu()->id));
 	zassert_equal(sh->thread->base.cpu_mask, zvisor_host_cpu_mask_get());
 	zassert_equal(k_work_queue_thread_get(&k_sys_work_q)->base.cpu_mask,

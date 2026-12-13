@@ -251,9 +251,39 @@ ZTEST(zvisor_psci, test_psci_destroy_with_pending_reset)
 	zassert_is_null(zvisor_vcpu_thread_get(test_vcpu));
 }
 
+ZTEST(zvisor_psci, test_secondary_reset_with_suspended_boot_vcpu)
+{
+	int64_t start;
+	int64_t elapsed;
+	int ret;
+
+	vm_start_guest();
+	wait_for_boot();
+	check_psci('h', 0);
+	k_thread_suspend(&test_target->kernel);
+	start = k_uptime_ticks();
+	send_command('r');
+	ret = zvisor_vm_fault_wait(test_vm, TIMEOUT);
+	elapsed = k_uptime_ticks() - start;
+	k_thread_resume(&test_target->kernel);
+
+	zassert_ok(ret);
+	zassert_true(elapsed + 1 >= k_ms_to_ticks_ceil64(CONFIG_ZVISOR_VCPU_STOP_TIMEOUT_MS));
+	zassert_equal(guest_status(GUEST_SECONDARY), 1U);
+	zassert_true(WAIT_FOR(zvisor_vm_state_get(test_vm) == ZVISOR_VM_FAULTED,
+			      WAIT_US, k_msleep(1)));
+	check_quiescence(ZVISOR_VM_FAULTED);
+	zassert_ok(zvisor_vm_reset(test_vm));
+	vm_start_guest();
+	wait_for_boot();
+	zassert_equal(zvisor_vm_fault_wait(test_vm, K_NO_WAIT), -EAGAIN);
+}
+
 ZTEST(zvisor_psci, test_psci_reset_drain_timeout)
 {
 	atomic_val_t run;
+	int64_t start;
+	int64_t elapsed;
 	int ret;
 
 	vm_start_guest();
@@ -261,11 +291,14 @@ ZTEST(zvisor_psci, test_psci_reset_drain_timeout)
 	run = atomic_get(&test_target->run_seq);
 	/* Hold a real VM operation open past the stop deadline. */
 	zassert_true(zvisor_vm_operation_begin(test_vm));
+	start = k_uptime_ticks();
 	send_command('r');
 	zvisor_vcpu_wake(test_vcpu);
 	ret = zvisor_vm_fault_wait(test_vm, TIMEOUT);
+	elapsed = k_uptime_ticks() - start;
 	zvisor_vm_operation_end(test_vm);
 	zassert_ok(ret);
+	zassert_true(elapsed + 1 >= k_ms_to_ticks_ceil64(CONFIG_ZVISOR_VCPU_STOP_TIMEOUT_MS));
 	zassert_true(WAIT_FOR(zvisor_vm_state_get(test_vm) == ZVISOR_VM_FAULTED,
 			      WAIT_US, k_msleep(1)));
 	check_quiescence(ZVISOR_VM_FAULTED);

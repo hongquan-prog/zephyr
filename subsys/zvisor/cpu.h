@@ -8,7 +8,7 @@
 
 #include <zephyr/kernel.h>
 
-int zvisor_cpu_init(void);
-void zvisor_cpu_release(void);
+int zvisor_cpu_init(uint32_t *hosts);
+void zvisor_cpu_release(uint32_t hosts);
 
 #endif

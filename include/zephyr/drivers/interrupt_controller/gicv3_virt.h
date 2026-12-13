@@ -254,41 +254,6 @@ bool gicv3_virt_irq_owned(struct gicv3_virt_state *gic, uint32_t intid);
 int gicv3_virt_irq_vcpu(struct gicv3_virt_state *gic, uint32_t intid);
 
 /**
- * @brief Decide whether an enabled physical SPI changes its route.
- *
- * Runs with the physical distributor lock held, so it must not block or call
- * back into the GIC driver.
- *
- * @param intid Physical SPI identifier.
- * @param route Current GICD_IROUTER<n> value, including the IRM bit.
- * @param user_data Caller context.
- *
- * @retval true Route @p intid to the requested PE.
- * @retval false Leave the route unchanged.
- */
-typedef bool (*gicv3_virt_spi_select_t)(uint32_t intid, uint64_t route,
-					void *user_data);
-
-/**
- * @brief Route enabled physical SPIs to one PE.
- *
- * Visits every implemented SPI below INTID 1020 that is enabled in the
- * physical distributor and routes it to @p affinity when @p select accepts
- * it. Each selected SPI is disabled while its route changes so a pending
- * assertion is delivered to the new PE once it is enabled again. Extended
- * SPIs and LPIs are not visited.
- *
- * @param affinity MPIDR affinity of the target PE.
- * @param select Route filter.
- * @param user_data Opaque argument passed to @p select.
- *
- * @return Number of SPIs whose route changed.
- */
-size_t gicv3_virt_spi_route_enabled(uint64_t affinity,
-				    gicv3_virt_spi_select_t select,
-				    void *user_data);
-
-/**
  * @brief Record a physical SPI acknowledged by the Host IRQ path.
  *
  * The Host has already performed the priority drop.  The interrupt remains

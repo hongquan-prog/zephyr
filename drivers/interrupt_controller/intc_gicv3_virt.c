@@ -399,48 +399,6 @@ uint64_t gicv3_irouter_to_affinity(uint64_t route)
 	return route & (GENMASK64(39, 32) | GENMASK64(23, 0));
 }
 
-size_t gicv3_virt_spi_route_enabled(uint64_t affinity,
-				    gicv3_virt_spi_select_t select,
-				    void *user_data)
-{
-	uint32_t lines = (gicd_read(GICV3_VIRT_GICD_TYPER) &
-			  GICD_TYPER_ITLINESNUM_MASK) + 1U;
-	uint32_t end = MIN(lines * 32U, GICV3_VIRT_MAX_ASSIGNED_INTID);
-	uint64_t target = gicv3_affinity_to_irouter(affinity);
-	k_spinlock_key_t key;
-	size_t moved = 0U;
-
-	if (select == NULL) {
-		return 0U;
-	}
-	key = phys_lock();
-	for (uint32_t base = GICV3_VIRT_SPI_BASE; base < end; base += 32U) {
-		uint32_t enabled = gicd_read(gicd_spi_reg_offset(
-			GICV3_VIRT_GICD_ISENABLER, gicv3_spi_word(base)));
-
-		while (enabled != 0U) {
-			uint32_t intid = base + (uint32_t)find_lsb_set(enabled) - 1U;
-			uint64_t route;
-
-			enabled &= enabled - 1U;
-			if (intid >= end) {
-				break;
-			}
-			route = sys_read64(gicd_irouter_addr(intid));
-			if (route == target || !select(intid, route, user_data)) {
-				continue;
-			}
-			spi_phys_set_enable_locked(intid, false);
-			gicd_wait_rwp();
-			sys_write64(target, gicd_irouter_addr(intid));
-			spi_phys_set_enable_locked(intid, true);
-			moved++;
-		}
-	}
-	phys_unlock(key);
-	return moved;
-}
-
 int32_t gicv3_affinity_to_vcpu_locked(const struct gicv3_state *gic,
 				      uint64_t route)
 {

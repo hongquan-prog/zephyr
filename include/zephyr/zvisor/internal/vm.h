@@ -143,6 +143,10 @@ struct zvisor_vm_data {
 	enum zvisor_vm_state state;
 	/** Guest power request handled by this VM's parked boot vCPU thread. */
 	enum zvisor_vm_power_action power_action;
+	/** Limits the wait for the boot vCPU to take over a power request. */
+	struct k_timer power_timer;
+	/** Shared by the handoff and the subsequent stop operation. */
+	k_timepoint_t power_deadline;
 	/** True when a Host stop request is latched for this VM. */
 	bool stop_requested;
 	/** True when a fault is latched and awaiting recovery. */

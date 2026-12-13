@@ -24,6 +24,7 @@ LOG_MODULE_REGISTER(zvisor, CONFIG_ZVISOR_LOG_LEVEL);
 static struct {
 	atomic_t done;
 	atomic_ptr_t thread;
+	uint32_t host_mask;
 	int vms_err;
 	int start_err;
 } zvisor_boot;
@@ -31,6 +32,11 @@ static struct {
 static int vms_status(void)
 {
 	return (atomic_get(&zvisor_boot.done) != 0) ? zvisor_boot.vms_err : -EINPROGRESS;
+}
+
+uint32_t zvisor_host_cpu_mask_get(void)
+{
+	return vms_status() == 0 ? zvisor_boot.host_mask : 0U;
 }
 
 bool zvisor_vms_accessible(void)
@@ -124,7 +130,7 @@ static int vms_load(void)
 	}
 
 	/* Freeze the scheduling policy before any vCPU thread can start. */
-	ret = zvisor_cpu_init();
+	ret = zvisor_cpu_init(&zvisor_boot.host_mask);
 	if (ret != 0) {
 		goto err_rollback;
 	}
@@ -217,7 +223,7 @@ publish:
 	(void)atomic_set(&zvisor_boot.done, 1);
 	(void)atomic_ptr_clear(&zvisor_boot.thread);
 	if (zvisor_boot.vms_err == 0) {
-		zvisor_cpu_release();
+		zvisor_cpu_release(zvisor_boot.host_mask);
 	}
 
 	if (ret != 0) {

@@ -43,9 +43,6 @@ extern "C" {
  */
 bool zvisor_vms_accessible(void);
 
-/** Return whether the Host has released vCPU threads for Guest entry. */
-bool zvisor_guest_entry_released(void);
-
 /** Release vCPU threads waiting for the Host to allow Guest entry. */
 void zvisor_vcpu_threads_boot_complete(void);
 
