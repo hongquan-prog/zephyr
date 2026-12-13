@@ -20,7 +20,10 @@ target_include_directories(
   guest/src
 )
 zephyr_get(ZVISOR_TEST_CONFLICT)
-if(ZVISOR_TEST_CONFLICT)
+zephyr_get(ZVISOR_TEST_OFFLINE)
+if(ZVISOR_TEST_OFFLINE)
+  target_sources(app PRIVATE src/offline.c)
+elseif(ZVISOR_TEST_CONFLICT)
   target_sources(app PRIVATE src/conflict.c)
 else()
   target_sources(app PRIVATE src/main.c)

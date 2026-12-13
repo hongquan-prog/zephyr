@@ -148,6 +148,11 @@ static int prepare_host_threads(uint32_t guests, uint32_t hosts, unsigned int cp
 	}
 
 	if (hosts == 0U) {
+		/* Even an empty queue needs its worker to acknowledge the drain. */
+		if ((k_work_queue_thread_get(&k_sys_work_q)->base.cpu_mask & guests) == 0U) {
+			LOG_ERR("System workqueue requires an online CPU for handoff");
+			return -ENODEV;
+		}
 		ret = k_work_queue_drain(&k_sys_work_q, true);
 		if (ret < 0) {
 			return ret;
