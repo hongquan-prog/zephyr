@@ -109,6 +109,8 @@ static k_timepoint_t deadline;
 /* A bounded boot diagnostic must not need a runnable Host thread. */
 static void check_guests(struct k_timer *timer)
 {
+	const struct vm_observer *pending = NULL;
+
 	for (size_t i = 0; i < observer_count; i++) {
 		struct zvisor_vm_status status;
 		struct vm_observer *observer = &observers[i];
@@ -118,14 +120,17 @@ static void check_guests(struct k_timer *timer)
 			printk("VM%u: Guest is no longer running\n", observer->id);
 			return;
 		}
-		if (!guest_ready(observer)) {
-			if (sys_timepoint_expired(deadline)) {
-				printk("VM%u: Guest readiness timed out\n", observer->id);
-			} else {
-				k_timer_start(timer, K_MSEC(SAMPLE_STATUS_POLL_MS), K_NO_WAIT);
-			}
-			return;
+		if (pending == NULL && !guest_ready(observer)) {
+			pending = observer;
 		}
+	}
+	if (pending != NULL) {
+		if (sys_timepoint_expired(deadline)) {
+			printk("VM%u: Guest readiness timed out\n", pending->id);
+		} else {
+			k_timer_start(timer, K_MSEC(SAMPLE_STATUS_POLL_MS), K_NO_WAIT);
+		}
+		return;
 	}
 	for (size_t i = 0; i < observer_count; i++) {
 		printk("VM%u: ZVisor Guest ready: %zu CPUs\n", observers[i].id,
