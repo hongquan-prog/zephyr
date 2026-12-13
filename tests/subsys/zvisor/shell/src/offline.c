@@ -32,10 +32,10 @@ static void signal_done(struct k_work *work)
 	k_sem_give(&work_done);
 }
 
-static K_WORK_DEFINE(probe, signal_done);
-
 ZTEST(zvisor_offline, test_reject_offline_workqueue_before_drain)
 {
+	static K_WORK_DEFINE(probe, signal_done);
+
 	zassert_ok(pin_result);
 	zassert_equal(zvisor_boot_status_get(), -ENODEV);
 	zassert_is_null(zvisor_vm_get_by_id(0U));

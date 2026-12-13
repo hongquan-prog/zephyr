@@ -11,7 +11,6 @@
 #include <zephyr/ztest.h>
 #include <zephyr/zvisor/zvisor.h>
 
-static K_KERNEL_STACK_DEFINE(worker_stack, 1024);
 static struct k_thread worker;
 static int worker_cpu = -1;
 
@@ -27,6 +26,8 @@ static void record_cpu(void *a, void *b, void *c)
 /* Only the application may start or move this thread from its default CPU0. */
 static int create_worker(void)
 {
+	static K_KERNEL_STACK_DEFINE(worker_stack, 1024);
+
 	k_thread_create(&worker, worker_stack, K_KERNEL_STACK_SIZEOF(worker_stack),
 			record_cpu, NULL, NULL, NULL, 0, 0, K_FOREVER);
 	return 0;
