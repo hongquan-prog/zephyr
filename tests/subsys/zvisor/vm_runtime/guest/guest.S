@@ -21,6 +21,7 @@
  *   D  start a secondary that calls PSCI SYSTEM_OFF; must not return
  *   r  call PSCI SYSTEM_RESET on the boot vCPU; must not return
  *   R  start a secondary that calls PSCI SYSTEM_RESET; must not return
+ *   h  start a secondary that waits for 'r' before requesting SYSTEM_RESET
  *   z  enable Group 1 and SGI 1, then enter PSCI standby; counts suspend
  *   t  verify clean vtimer/vGIC state, arm virtual timer, count vtimer on PPI 27
  *   p  leave an immediately-asserted virtual timer pending; counts vtimer_pending
@@ -95,6 +96,8 @@ command:
 	b.eq system_reset_mode
 	cmp w2, #'R'
 	b.eq secondary_system_reset_mode
+	cmp w2, #'h'
+	b.eq delayed_reset_mode
 	cmp w2, #'z'
 	b.eq suspend_mode
 	cmp w2, #'t'
@@ -156,6 +159,10 @@ cpu_on_mode:
 
 secondary_off_mode:
 	adr x2, secondary_off
+	b cpu_on_call
+
+delayed_reset_mode:
+	adr x2, delayed_reset
 	b cpu_on_call
 
 secondary_system_reset_mode:
@@ -225,6 +232,12 @@ secondary_off:
 	hvc #0
 	b unexpected_return
 
+delayed_reset:
+	mov x19, #GUEST_MAILBOX
+1:
+	ldrb w2, [x19, #GUEST_CMD]
+	cmp w2, #'r'
+	b.ne 1b
 secondary_system_reset:
 	mov x19, #GUEST_MAILBOX
 	count GUEST_SECONDARY, w2

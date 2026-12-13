@@ -18,6 +18,27 @@ LOG_MODULE_REGISTER(zvisor_vm, CONFIG_ZVISOR_VM_LOG_LEVEL);
 	 (uint32_t)ZVISOR_VM_STATE_BIT(ZVISOR_VM_STOPPED) |               \
 	 (uint32_t)ZVISOR_VM_STATE_BIT(ZVISOR_VM_FAULTED))
 
+/* The requesting vCPU already closed admission and requested every vCPU to stop. */
+static void power_expire_locked(struct zvisor_vm_data *data)
+{
+	/* A late callback must never cancel a new request with a later deadline. */
+	if (data->state == ZVISOR_VM_RUNNING && data->power_action != ZVISOR_VM_POWER_NONE &&
+	    sys_timepoint_expired(data->power_deadline)) {
+		data->power_action = ZVISOR_VM_POWER_NONE;
+		data->fault_pending = true;
+		(void)k_event_post(&data->fault_event, BIT(0));
+	}
+}
+
+static void power_timeout(struct k_timer *timer)
+{
+	struct zvisor_vm_data *data = CONTAINER_OF(timer, struct zvisor_vm_data, power_timer);
+	k_spinlock_key_t key = k_spin_lock(&data->lock);
+
+	power_expire_locked(data);
+	k_spin_unlock(&data->lock, key);
+}
+
 void zvisor_vm_state_set(const struct zvisor_vm *vm, enum zvisor_vm_state state)
 {
 	struct zvisor_vm_data *data = vm->data;
@@ -360,6 +381,7 @@ int zvisor_vm_prepare(const struct zvisor_vm *vm)
 		return ret;
 	}
 	k_event_init(&vm->data->fault_event);
+	k_timer_init(&vm->data->power_timer, power_timeout, NULL);
 	k_sem_init(&vm->data->ops_drained, 0, 1);
 	for (size_t i = 0U; i < vm->config->vcpu_count; i++) {
 		zvisor_vcpu_init(&vm->config->vcpus[i]);
@@ -591,6 +613,7 @@ bool zvisor_vm_fault_request(const struct zvisor_vm *vm)
 static int vm_drain_locked(const struct zvisor_vm *vm, k_timepoint_t deadline)
 {
 	k_spinlock_key_t key;
+	bool timed_out = false;
 	int ret;
 
 	for (;;) {
@@ -605,10 +628,12 @@ static int vm_drain_locked(const struct zvisor_vm *vm, k_timepoint_t deadline)
 		if (idle) {
 			break;
 		}
-		/* Recheck the predicate after every notification, including stale ones. */
-		if (k_sem_take(&vm->data->ops_drained, sys_timepoint_timeout(deadline)) != 0) {
+		/* The last operation may have released the lock but not yet signalled. */
+		if (timed_out) {
 			return -ETIMEDOUT;
 		}
+		timed_out = k_sem_take(&vm->data->ops_drained,
+				       sys_timepoint_timeout(deadline)) != 0;
 	}
 	ret = zvisor_vcpu_threads_stop(vm, sys_timepoint_timeout(deadline));
 	if (ret != 0) {
@@ -724,11 +749,9 @@ static void vm_control_unlock(const struct zvisor_vm *vm, k_timepoint_t deadline
 	zvisor_vm_fault_try_finish(vm, deadline);
 }
 
-static int vm_stop_locked(const struct zvisor_vm *vm)
+static int vm_stop_until(const struct zvisor_vm *vm, k_timepoint_t deadline)
 {
 	enum zvisor_vm_state state = zvisor_vm_state_get(vm);
-	k_timepoint_t deadline =
-		sys_timepoint_calc(K_MSEC(CONFIG_ZVISOR_VCPU_STOP_TIMEOUT_MS));
 	k_spinlock_key_t key;
 	bool faulted;
 	int ret;
@@ -765,6 +788,11 @@ static int vm_stop_locked(const struct zvisor_vm *vm)
 		vm->config->id);
 
 	return 0;
+}
+
+static int vm_stop_locked(const struct zvisor_vm *vm)
+{
+	return vm_stop_until(vm, sys_timepoint_calc(K_MSEC(CONFIG_ZVISOR_VCPU_STOP_TIMEOUT_MS)));
 }
 
 static int vm_rebuild_locked(const struct zvisor_vm *vm)
@@ -883,6 +911,10 @@ bool zvisor_vm_power_request(const struct zvisor_vm *vm,
 	if (data->state == ZVISOR_VM_RUNNING && !data->stop_requested &&
 	    !data->fault_pending && data->power_action == ZVISOR_VM_POWER_NONE) {
 		data->power_action = action;
+		data->power_deadline =
+			sys_timepoint_calc(K_MSEC(CONFIG_ZVISOR_VCPU_STOP_TIMEOUT_MS));
+		k_timer_start(&data->power_timer, sys_timepoint_timeout(data->power_deadline),
+			      K_NO_WAIT);
 		data->stop_requested = true;
 		for (size_t i = 0U; i < vm->config->vcpu_count; i++) {
 			vm->config->vcpus[i].data->stop_requested = true;
@@ -898,22 +930,34 @@ bool zvisor_vm_power_request(const struct zvisor_vm *vm,
 
 bool zvisor_vm_power_finish(const struct zvisor_vm *vm)
 {
+	struct zvisor_vm_data *data = vm->data;
 	enum zvisor_vm_power_action action;
+	k_timepoint_t deadline;
+	k_spinlock_key_t key;
 	int ret;
 
 	if (vm_power_pending(vm) == ZVISOR_VM_POWER_NONE) {
+		/* A handoff timeout can precede the boot vCPU reaching its park point. */
+		zvisor_vm_fault_try_finish(vm,
+			sys_timepoint_calc(K_MSEC(CONFIG_ZVISOR_VCPU_STOP_TIMEOUT_MS)));
 		return true;
 	}
 	if (k_mutex_lock(&vm->data->control_mutex, K_NO_WAIT) != 0) {
 		return false;
 	}
 
-	/* Host lifecycle changes and faults can cancel the request before lock acquisition. */
-	action = vm_power_pending(vm);
+	/* Claim the request and its remaining budget atomically with timer expiry. */
+	key = k_spin_lock(&data->lock);
+	power_expire_locked(data);
+	action = data->power_action;
+	deadline = data->power_deadline;
+	data->power_action = ZVISOR_VM_POWER_NONE;
+	k_spin_unlock(&data->lock, key);
 	if (action != ZVISOR_VM_POWER_NONE) {
+		k_timer_stop(&data->power_timer);
 		LOG_INF("vm%" PRIu32 ": Guest requested %s", vm->config->id,
 			action == ZVISOR_VM_POWER_RESET ? "SYSTEM_RESET" : "SYSTEM_OFF");
-		ret = vm_stop_locked(vm);
+		ret = vm_stop_until(vm, deadline);
 		/* Starting from STOPPED rebuilds the VM. A concurrent fault takes precedence. */
 		if (ret == 0 && action == ZVISOR_VM_POWER_RESET &&
 		    zvisor_vm_state_get(vm) == ZVISOR_VM_STOPPED) {
