@@ -188,12 +188,13 @@ int zvisor_cpu_init(void)
 	}
 	host_mask = online & ~guests;
 	timer_cpu = host_mask != 0U ? u32_count_trailing_zeros(host_mask) : 0U;
-	ret = zvisor_arch_cpu_policy_init(online, guests, timer_cpu);
+	ret = prepare_host_threads(timer_cpu);
 	if (ret != 0) {
 		return ret;
 	}
+	zvisor_arch_timer_cpu_set(timer_cpu);
 	LOG_DBG("Guest mask %#x Host mask %#x timer CPU %u", guests, host_mask, timer_cpu);
-	return prepare_host_threads(timer_cpu);
+	return 0;
 }
 
 void zvisor_cpu_release(void)

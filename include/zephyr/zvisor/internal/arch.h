@@ -125,25 +125,8 @@ int zvisor_arch_init(void);
  */
 int zvisor_arch_cpu_phys_to_logical(uint64_t phys, unsigned int *cpu);
 
-/**
- * @brief Apply the static Host and Guest CPU split.
- *
- * Call once after every vCPU has resolved its logical CPU and before any vCPU
- * is reset or entered. The timer CPU keeps the Host timer interrupt live
- * while it runs a Guest; other Guest CPUs may hand their Host timer deadline
- * to it. Enabled Host SPIs that target a Guest CPU are routed to the timer
- * CPU; passthrough SPIs and Host SPIs already on a Host CPU keep their route.
- *
- * @param online Bitmap of logical CPUs with a resolved physical identity.
- * @param guest_mask Bitmap of logical CPUs assigned to Guest vCPUs.
- * @param timer_cpu Lowest-numbered online Host CPU, or 0 without Host CPUs.
- *
- * @retval 0 The policy was applied.
- * @retval -EINVAL @p timer_cpu is offline or a Guest CPU while Host CPUs
- *         exist, or @p guest_mask names an offline CPU.
- * @retval -ENOENT The physical identity of @p timer_cpu is unknown.
- */
-int zvisor_arch_cpu_policy_init(uint32_t online, uint32_t guest_mask, unsigned int timer_cpu);
+/** Select the online CPU that maintains Host time before starting any vCPU. */
+void zvisor_arch_timer_cpu_set(unsigned int cpu);
 
 /**
  * @brief Validate a Guest entry point and available entry bytes.
