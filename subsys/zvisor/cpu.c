@@ -8,6 +8,12 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#ifdef CONFIG_SHELL_BACKEND_DUMMY
+#include <zephyr/shell/shell_dummy.h>
+#endif
+#ifdef CONFIG_SHELL_BACKEND_SERIAL
+#include <zephyr/shell/shell_uart.h>
+#endif
 #include <zephyr/sys/iterable_sections.h>
 #include <zephyr/sys/math_extras.h>
 #include <zephyr/zvisor/zvisor.h>
@@ -24,61 +30,55 @@ BUILD_ASSERT(CONFIG_TIMESLICE_SIZE == 0 ||
 	     "Exclude vCPU threads from global time slicing");
 #endif
 
-static uint32_t host_mask;
-static atomic_t entry_released;
 static struct k_thread handoff;
 static K_KERNEL_STACK_DEFINE(handoff_stack, CONFIG_MAIN_STACK_SIZE);
 
-uint32_t zvisor_host_cpu_mask_get(void)
-{
-	return !k_is_pre_kernel() && zvisor_vms_accessible() ? host_mask : 0U;
-}
+struct boot_service {
+	k_tid_t thread;
+	uint32_t original_mask;
+};
 
-bool zvisor_guest_entry_released(void)
-{
-	return atomic_get(&entry_released) != 0;
-}
+struct host_check {
+	struct boot_service *services;
+	size_t count;
+	uint32_t guests;
+	bool conflict;
+};
 
-static void release_guests(void)
+/* Only the boot thread and static services owned during startup may be moved. */
+static int pin_boot_thread(k_tid_t thread, unsigned int cpu)
 {
-	atomic_set(&entry_released, 1);
-	zvisor_vcpu_threads_boot_complete();
-}
-
-static int pin_inactive(k_tid_t thread, unsigned int cpu)
-{
-	bool suspended = (thread->base.thread_state & _THREAD_SUSPENDED) != 0U;
 	int ret;
 
-	if (!suspended) {
-		k_thread_suspend(thread);
-	}
+	k_thread_suspend(thread);
 	ret = k_thread_cpu_pin(thread, (int)cpu);
-	if (!suspended) {
-		k_thread_resume(thread);
-	}
+	k_thread_resume(thread);
 	return ret;
 }
 
-/* Never change another thread's affinity under the thread monitor lock. */
-static void find_conflict(const struct k_thread *thread, void *arg)
+/* Never retain a thread from the monitor list after the callback returns. */
+static void check_thread(const struct k_thread *thread, void *arg)
 {
-	k_tid_t *found = arg;
+	struct host_check *check = arg;
 
-	if (*found != NULL || thread == k_current_get() || thread->base.is_idle ||
-	    (thread->base.cpu_mask & ~host_mask) == 0U) {
+	if (thread == k_current_get() || thread->base.is_idle ||
+	    (thread->base.cpu_mask & check->guests) == 0U) {
 		return;
 	}
-	if (host_mask == 0U && thread == k_work_queue_thread_get(&k_sys_work_q)) {
-		return;
+	for (size_t i = 0U; i < check->count; i++) {
+		if (thread == check->services[i].thread &&
+		    (thread->base.thread_state & _THREAD_SUSPENDED) == 0U) {
+			check->services[i].original_mask = thread->base.cpu_mask;
+			return;
+		}
 	}
-	*found = (k_tid_t)thread;
+	check->conflict = true;
 }
 
 static void move_boot_thread(void *boot, void *result, void *unused)
 {
 	ARG_UNUSED(unused);
-	*(int *)result = pin_inactive(boot, arch_curr_cpu()->id);
+	*(int *)result = pin_boot_thread(boot, arch_curr_cpu()->id);
 }
 
 static void finish_boot(void *boot, void *unused1, void *unused2)
@@ -86,48 +86,68 @@ static void finish_boot(void *boot, void *unused1, void *unused2)
 	ARG_UNUSED(unused1);
 	ARG_UNUSED(unused2);
 
-	/* No vCPU waits on main directly. STOP can still cancel a pending start. */
-	if (k_thread_join(boot, K_FOREVER) != 0) {
-		return;
+	/* Stop requests can still cancel pending starts while main is running. */
+	if (k_thread_join(boot, K_FOREVER) == 0) {
+		zvisor_vcpu_threads_boot_complete();
 	}
-	release_guests();
 }
 
-static int prepare_host_threads(unsigned int cpu)
+static int move_main(unsigned int cpu)
 {
-	k_tid_t conflict;
+	int result = -EIO;
 	int ret;
 
-	if (host_mask == 0U &&
+	/* The essential main thread cannot suspend or repin itself. */
+	k_thread_create(&handoff, handoff_stack, K_KERNEL_STACK_SIZEOF(handoff_stack),
+			move_boot_thread, k_current_get(), &result, NULL,
+			K_PRIO_PREEMPT(0), 0, K_FOREVER);
+	ret = k_thread_cpu_pin(&handoff, (int)cpu);
+	if (ret != 0) {
+		k_thread_abort(&handoff);
+		return ret;
+	}
+	k_thread_start(&handoff);
+	ret = k_thread_join(&handoff, K_FOREVER);
+	return ret != 0 ? ret : result;
+}
+
+static int prepare_host_threads(uint32_t guests, uint32_t hosts, unsigned int cpu)
+{
+	struct boot_service services[] = {
+		{.thread = k_work_queue_thread_get(&k_sys_work_q)},
+#ifdef CONFIG_SHELL_BACKEND_SERIAL
+		{.thread = shell_backend_uart_get_ptr()->thread},
+#endif
+#ifdef CONFIG_SHELL_BACKEND_DUMMY
+		{.thread = shell_backend_dummy_get_ptr()->thread},
+#endif
+	};
+	struct host_check check = {
+		.services = services,
+		.count = ARRAY_SIZE(services),
+		.guests = guests,
+	};
+	size_t moved = 0U;
+	int ret;
+
+	if (hosts == 0U &&
 	    (IS_ENABLED(CONFIG_SHELL) || IS_ENABLED(CONFIG_LOG_PROCESS_THREAD))) {
 		LOG_ERR("Host shell and deferred logging require a Host CPU");
 		return -ENOTSUP;
 	}
 #if defined(CONFIG_ZVISOR_SHELL_THREAD_CPU) && CONFIG_ZVISOR_SHELL_THREAD_CPU >= 0
-	if ((host_mask & BIT(CONFIG_ZVISOR_SHELL_THREAD_CPU)) == 0U) {
+	if ((guests & BIT(CONFIG_ZVISOR_SHELL_THREAD_CPU)) != 0U) {
 		LOG_ERR("UART shell assigned to a Guest CPU");
 		return -EINVAL;
 	}
 #endif
-	/* Boot services have static lifetimes until the application takes control. */
-	for (;;) {
-		conflict = NULL;
-		k_thread_foreach(find_conflict, &conflict);
-		if (conflict == NULL) {
-			break;
-		}
-		if (host_mask == 0U) {
-			LOG_ERR("Host thread %p requires a Host CPU", conflict);
-			return -EBUSY;
-		}
-		ret = pin_inactive(conflict, cpu);
-		if (ret != 0) {
-			return ret;
-		}
+	k_thread_foreach(check_thread, &check);
+	if (check.conflict) {
+		LOG_ERR("Bind Host threads outside the Guest CPU mask %#x", guests);
+		return -EBUSY;
 	}
 
-	if (host_mask == 0U) {
-		/* No ordinary Host work may be queued after the boot handoff. */
+	if (hosts == 0U) {
 		ret = k_work_queue_drain(&k_sys_work_q, true);
 		if (ret < 0) {
 			return ret;
@@ -135,26 +155,39 @@ static int prepare_host_threads(unsigned int cpu)
 		k_thread_create(&handoff, handoff_stack, K_KERNEL_STACK_SIZEOF(handoff_stack),
 				finish_boot, k_current_get(), NULL, NULL,
 				K_PRIO_PREEMPT(0), 0, K_FOREVER);
-	} else if ((host_mask & BIT(0)) == 0U) {
-		int result = -EIO;
-
-		/* The essential main thread cannot suspend or repin itself. */
-		k_thread_create(&handoff, handoff_stack, K_KERNEL_STACK_SIZEOF(handoff_stack),
-				move_boot_thread, k_current_get(), &result, NULL,
-				K_PRIO_PREEMPT(0), 0, K_FOREVER);
-		ret = k_thread_cpu_pin(&handoff, (int)cpu);
-		if (ret != 0) {
-			k_thread_abort(&handoff);
-			return ret;
-		}
-		k_thread_start(&handoff);
-		ret = k_thread_join(&handoff, K_FOREVER);
-		return ret != 0 ? ret : result;
+		return 0;
 	}
-	return 0;
+
+	for (; moved < ARRAY_SIZE(services); moved++) {
+		if (services[moved].original_mask == 0U) {
+			continue;
+		}
+		ret = pin_boot_thread(services[moved].thread, cpu);
+		if (ret != 0) {
+			goto rollback;
+		}
+	}
+	if ((guests & BIT(0)) == 0U) {
+		return 0;
+	}
+	ret = move_main(cpu);
+	if (ret == 0) {
+		return 0;
+	}
+
+rollback:
+	while (moved > 0U) {
+		const struct boot_service *service = &services[--moved];
+
+		if (service->original_mask != 0U) {
+			(void)pin_boot_thread(service->thread,
+					      u32_count_trailing_zeros(service->original_mask));
+		}
+	}
+	return ret;
 }
 
-int zvisor_cpu_init(void)
+int zvisor_cpu_init(uint32_t *hosts)
 {
 	static const uint64_t physical[] = {
 		DT_FOREACH_CHILD_STATUS_OKAY_SEP(DT_PATH(cpus), DT_REG_ADDR, (,))
@@ -186,22 +219,21 @@ int zvisor_cpu_init(void)
 			guests |= BIT(cpu);
 		}
 	}
-	host_mask = online & ~guests;
-	timer_cpu = host_mask != 0U ? u32_count_trailing_zeros(host_mask) : 0U;
-	ret = prepare_host_threads(timer_cpu);
+	*hosts = online & ~guests;
+	timer_cpu = *hosts != 0U ? u32_count_trailing_zeros(*hosts) : 0U;
+	ret = prepare_host_threads(guests, *hosts, timer_cpu);
 	if (ret != 0) {
 		return ret;
 	}
 	zvisor_arch_timer_cpu_set(timer_cpu);
-	LOG_DBG("Guest mask %#x Host mask %#x timer CPU %u", guests, host_mask, timer_cpu);
 	return 0;
 }
 
-void zvisor_cpu_release(void)
+void zvisor_cpu_release(uint32_t hosts)
 {
-	if (host_mask == 0U) {
+	if (hosts == 0U) {
 		k_thread_start(&handoff);
 	} else {
-		release_guests();
+		zvisor_vcpu_threads_boot_complete();
 	}
 }

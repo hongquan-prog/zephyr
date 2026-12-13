@@ -86,8 +86,12 @@ Architecture
 CPU ownership and startup
 *************************
 
-All CPUs participate in Zephyr SMP. Before starting Guests, ZVisor checks
-the assignments and moves existing Host threads off Guest CPUs. Use
+All CPUs participate in Zephyr SMP. During startup, ZVisor may move the
+main thread, system workqueue and built-in UART and dummy shell threads
+to a Host CPU. Keep these services under exclusive boot control until
+initialization finishes. Other services must bind their own threads before
+handoff. ZVisor rejects a conflicting thread with ``-EBUSY`` and leaves
+threads bound to unassigned offline CPUs alone. Use
 :c:func:`zvisor_host_cpu_mask_get` to choose a Host CPU for each new thread.
 Create it with ``K_FOREVER``, check :c:func:`k_thread_cpu_pin` and start it
 only after successful binding. The kernel defaults new threads to CPU0
@@ -103,7 +107,8 @@ prevent that Guest from entering. The boot vCPU thread of each VM handles
 guest shutdown and reset independently of the system workqueue.
 
 The lowest numbered available Host CPU receives timer handoffs. If all
-CPUs belong to Guests, CPU0 still services EL2 deadlines. Interrupts can
+CPUs belong to Guests, CPU0 still services EL2 deadlines. CPU assignment
+leaves ordinary device interrupt routing to the drivers. Interrupts can
 cause VM exits without scheduling a Host application. Exclude vCPUs from
 global time slicing, for example by setting
 :kconfig:option:`CONFIG_TIMESLICE_SIZE` to zero or disabling

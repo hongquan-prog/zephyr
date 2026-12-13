@@ -30,3 +30,13 @@ tests:
     extra_configs:
       - CONFIG_TRACING=y
       - CONFIG_TRACING_USER=y
+  subsys.zvisor.shell.host_conflict:
+    sysbuild: true
+    tags: [zvisor, shell]
+    platform_allow:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+    integration_platforms:
+      - qemu_cortex_a53/qemu_cortex_a53/smp_el2
+    extra_args:
+      - shell_EXTRA_DTC_OVERLAY_FILE="boards/qemu_cortex_a53_cpu0.overlay"
+      - shell_ZVISOR_TEST_CONFLICT=ON

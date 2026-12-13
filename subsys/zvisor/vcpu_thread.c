@@ -26,6 +26,7 @@ static K_KERNEL_STACK_ARRAY_DEFINE(thread_stacks, ZVISOR_STORAGE_VCPU_COUNT,
 				   CONFIG_ZVISOR_VCPU_STACK_SIZE);
 static struct k_spinlock thread_lock;
 static K_EVENT_DEFINE(boot_event);
+static atomic_t entry_released;
 
 static bool thread_slot_get(const struct zvisor_vcpu *vcpu, size_t *slot)
 {
@@ -190,13 +191,14 @@ static int run_guest(struct zvisor_vcpu_thread *thread)
 
 void zvisor_vcpu_threads_boot_complete(void)
 {
+	(void)atomic_set(&entry_released, 1);
 	(void)k_event_post(&boot_event, UINT32_MAX);
 }
 
 static void thread_signal_stop(struct zvisor_vcpu_thread *thread)
 {
 	/* Before handoff, cancel only this CPU's wait during startup rollback. */
-	if (!zvisor_guest_entry_released() && thread->kernel_started) {
+	if (!atomic_get(&entry_released) && thread->kernel_started) {
 		(void)k_event_post(&boot_event, BIT(thread->owner->data->lcpu));
 	}
 	(void)k_event_post(&thread->events, ZVISOR_VCPU_THREAD_EVENT_STOP);
@@ -233,7 +235,7 @@ static void vcpu_thread_entry(void *p1, void *p2, void *p3)
 		bool fault;
 		int ret;
 
-		while (!zvisor_guest_entry_released() &&
+		while (!atomic_get(&entry_released) &&
 		       !zvisor_vcpu_thread_stop_requested(thread)) {
 			(void)k_event_wait_safe(&boot_event, BIT(vcpu->data->lcpu), false,
 						K_FOREVER);

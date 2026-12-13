@@ -19,4 +19,9 @@ target_include_directories(
   ${ZEPHYR_BASE}/subsys/zvisor
   guest/src
 )
-target_sources(app PRIVATE src/main.c)
+zephyr_get(ZVISOR_TEST_CONFLICT)
+if(ZVISOR_TEST_CONFLICT)
+  target_sources(app PRIVATE src/conflict.c)
+else()
+  target_sources(app PRIVATE src/main.c)
+endif()
