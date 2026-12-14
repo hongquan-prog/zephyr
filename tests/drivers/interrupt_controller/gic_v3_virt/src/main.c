@@ -299,6 +299,8 @@ static uint32_t phys_spi64_read_iar(void)
 	/* Admit SPI 64 (0x60) while masking the Host timer PPI (0xa0). */
 	write_sysreg(0x90U, ICC_PMR_EL1);
 	barrier_isync_fence_full();
+	/* The distributor can report SPI 64 pending before the CPU interface sees it. */
+	OBSERVE(WAIT_FOR((read_sysreg(ICC_HPPIR1_EL1) & 0xffffffU) == 64U, 1000U, arch_nop()));
 	iar = (uint32_t)(read_sysreg(ICC_IAR1_EL1) & 0xffffffU);
 	write_sysreg(pmr, ICC_PMR_EL1);
 	barrier_isync_fence_full();
