@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+title: Amlogic Meson G12A/G12B GPIO domain
+
+description: |
+  Each domain provides shared registers for its "amlogic,meson-g12a-gpio-bank"
+  child nodes.
+
+compatible: "amlogic,meson-g12a-gpio"
+
+include: base.yaml
+
+properties:
+  reg:
+    required: true
+
+  reg-names:
+    enum: ["gpio", "dir_in", "out"]
+    min-len: 1
+    max-len: 2
+    required: true
+    description: |
+      The always-on domain uses "dir_in" for direction and input (0x8 bytes)
+      and "out" for output (0x4 bytes at offset 0x10 from "dir_in"). The
+      peripheral domain uses a single "gpio" block (0x4c bytes).
+
+  amlogic,pin-controller:
+    type: phandle
+    target-compatibles:
+      - "amlogic,meson-g12a-aobus-pinctrl"
+      - "amlogic,meson-g12a-periphs-pinctrl"
+    required: true
+    description: Pin controller for pad mux and bias configuration.
+
+  amlogic,gpio-intc:
+    type: phandle
+    target-compatibles: ["amlogic,meson-g12a-gpio-intc"]
+    description: GPIO interrupt controller routing pad inputs to the GIC.
+
+  "#address-cells":
+    required: true
+    const: 1
+
+  "#size-cells":
+    required: true
+    const: 0
+
+examples:
+  - |
+    gpio_aobus: gpio@ff800024 {
+      compatible = "amlogic,meson-g12a-gpio";
+      reg = <0x0 0xff800024 0x0 0x8>,
+            <0x0 0xff800034 0x0 0x4>;
+      reg-names = "dir_in", "out";
+      #address-cells = <1>;
+      #size-cells = <0>;
+      amlogic,pin-controller = <&ao_pinctrl>;
+      amlogic,gpio-intc = <&gpio_intc>;
+    };

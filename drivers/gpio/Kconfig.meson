@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config GPIO_MESON
+	bool "Amlogic Meson GPIO driver"
+	default y
+	depends on DT_HAS_AMLOGIC_MESON_G12A_GPIO_BANK_ENABLED
+	depends on SOC_SERIES_MESON_G12B
+	depends on DT_HAS_AMLOGIC_MESON_G12A_AOBUS_PINCTRL_ENABLED || \
+		DT_HAS_AMLOGIC_MESON_G12A_PERIPHS_PINCTRL_ENABLED
+	select PINCTRL
+	help
+	  Enable GPIO support for the Amlogic Meson G12A and G12B SoCs.
