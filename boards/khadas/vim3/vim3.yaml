@@ -12,6 +12,7 @@ ram: 65536
 vendor: khadas
 supported:
   - clock_control
+  - pinctrl
   - reset
   - serial
   - uart
