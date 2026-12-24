@@ -8,6 +8,7 @@
 
 #include <arm64/armv8-a.dtsi>
 #include <zephyr/dt-bindings/interrupt-controller/arm-gic.h>
+#include <zephyr/dt-bindings/pinctrl/amlogic-meson-g12a-pinctrl.h>
 
 / {
 	#address-cells = <2>;
@@ -81,6 +82,71 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 
+		gpio_periphs: gpio@ff634440 {
+			compatible = "amlogic,meson-g12a-gpio";
+			reg = <0x0 0xff634440 0x0 0x4c>;
+			reg-names = "gpio";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			amlogic,pin-controller = <&periphs_pinctrl>;
+			amlogic,gpio-intc = <&gpio_intc>;
+			status = "disabled";
+
+			gpioz: gpio@2 {
+				compatible = "amlogic,meson-g12a-gpio-bank";
+				reg = <MESON_G12A_BANK_Z>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <16>;
+				status = "disabled";
+			};
+
+			gpioh: gpio@3 {
+				compatible = "amlogic,meson-g12a-gpio-bank";
+				reg = <MESON_G12A_BANK_H>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <9>;
+				status = "disabled";
+			};
+
+			gpioboot: gpio@4 {
+				compatible = "amlogic,meson-g12a-gpio-bank";
+				reg = <MESON_G12A_BANK_BOOT>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <16>;
+				status = "disabled";
+			};
+
+			gpioc: gpio@5 {
+				compatible = "amlogic,meson-g12a-gpio-bank";
+				reg = <MESON_G12A_BANK_C>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <8>;
+				status = "disabled";
+			};
+
+			gpioa: gpio@6 {
+				compatible = "amlogic,meson-g12a-gpio-bank";
+				reg = <MESON_G12A_BANK_A>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <16>;
+				status = "disabled";
+			};
+
+			gpiox: gpio@7 {
+				compatible = "amlogic,meson-g12a-gpio-bank";
+				reg = <MESON_G12A_BANK_X>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <20>;
+				status = "disabled";
+			};
+		};
+
 		periphs_pinctrl: pinctrl@ff6344e8 {
 			compatible = "amlogic,meson-g12a-periphs-pinctrl";
 			reg = <0x0 0xff6344e8 0x0 0x18>,
@@ -101,6 +167,36 @@
 			status = "disabled";
 		};
 
+		gpio_aobus: gpio@ff800024 {
+			compatible = "amlogic,meson-g12a-gpio";
+			reg = <0x0 0xff800024 0x0 0x8>,
+			      <0x0 0xff800034 0x0 0x4>;
+			reg-names = "dir_in", "out";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			amlogic,pin-controller = <&ao_pinctrl>;
+			amlogic,gpio-intc = <&gpio_intc>;
+			status = "disabled";
+
+			gpioao: gpio@0 {
+				compatible = "amlogic,meson-g12a-gpio-bank";
+				reg = <MESON_G12A_BANK_AO>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <12>;
+				status = "disabled";
+			};
+
+			gpioe: gpio@1 {
+				compatible = "amlogic,meson-g12a-gpio-bank";
+				reg = <MESON_G12A_BANK_E>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				ngpios = <3>;
+				status = "disabled";
+			};
+		};
+
 		uart_ao: serial@ff803000 {
 			compatible = "amlogic,meson-g12a-uart";
 			reg = <0x0 0xff803000 0x0 0x18>;
@@ -117,6 +213,22 @@
 			interrupt-controller;
 			#interrupt-cells = <4>;
 			status = "okay";
+		};
+
+		gpio_intc: interrupt-controller@ffd0f080 {
+			compatible = "amlogic,meson-g12a-gpio-intc";
+			reg = <0x0 0xffd0f080 0x0 0x10>;
+			interrupts = <GIC_SPI 64 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+				     <GIC_SPI 65 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+				     <GIC_SPI 66 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+				     <GIC_SPI 67 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+				     <GIC_SPI 68 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+				     <GIC_SPI 69 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+				     <GIC_SPI 70 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+				     <GIC_SPI 71 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			status = "disabled";
 		};
 	};
 };
