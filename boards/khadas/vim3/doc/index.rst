@@ -36,6 +36,10 @@ The devicetree lists all six CPU cores. By default, Zephyr runs on the boot
 Cortex-A53 and uses the Arm architected timer, GIC-400 interrupt controller,
 and ``uart_ao`` console.
 
+All eight GPIO banks share eight interrupt channels. Both-edge interrupts
+use two channels per pin. The white user LED (``led0``) and power button
+(``sw0``) are available through the GPIO API.
+
 Connections and IOs
 ===================
 

@@ -7,6 +7,8 @@
 /dts-v1/;
 
 #include <common/mem.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
 #include <amlogic/meson-g12b-a311d.dtsi>
 #include "vim3-pinctrl.dtsi"
 
@@ -20,6 +22,31 @@
 		zephyr,shell-uart = &uart_ao;
 	};
 
+	aliases {
+		led0 = &led_white;
+		sw0 = &button_power;
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led_white: led-white {
+			gpios = <&gpioao 4 GPIO_ACTIVE_HIGH>;
+			label = "White LED";
+		};
+	};
+
+	buttons {
+		compatible = "gpio-keys";
+
+		button_power: power-button {
+			/* D6 isolates PWR_KEY_DET from the button's external pull-up. */
+			gpios = <&gpioao 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			label = "Power button";
+			zephyr,code = <INPUT_KEY_POWER>;
+		};
+	};
+
 	/* 64 MiB DRAM window at 128 MiB, clear of BL31/BL32. */
 	sram0: memory@8000000 {
 		compatible = "mmio-sram";
@@ -28,12 +55,60 @@
 	};
 };
 
+&gpio_periphs {
+	status = "okay";
+};
+
+&gpioz {
+	status = "okay";
+};
+
+&gpioh {
+	status = "okay";
+};
+
+&gpioboot {
+	status = "okay";
+};
+
+&gpioc {
+	status = "okay";
+};
+
+&gpioa {
+	status = "okay";
+};
+
+&gpiox {
+	status = "okay";
+};
+
+&periphs_pinctrl {
+	status = "okay";
+};
+
 &ao_pinctrl {
+	status = "okay";
+};
+
+&gpio_aobus {
+	status = "okay";
+};
+
+&gpioao {
+	status = "okay";
+};
+
+&gpioe {
 	status = "okay";
 };
 
 &uart_ao {
 	pinctrl-0 = <&uart_ao_a_pins>;
 	pinctrl-names = "default";
+	status = "okay";
+};
+
+&gpio_intc {
 	status = "okay";
 };
