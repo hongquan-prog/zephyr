@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+title: Amlogic Meson G12A/G12B GPIO interrupt controller
+
+description: |
+  Routes up to eight pad interrupt sources to GIC SPI lines.
+
+compatible: "amlogic,meson-g12a-gpio-intc"
+
+include: [base.yaml, interrupt-controller.yaml]
+
+properties:
+  reg:
+    required: true
+
+  interrupts:
+    required: true
+    description: The eight GIC interrupts in hardware channel order.
+
+  "#interrupt-cells":
+    const: 2
+
+interrupt-cells:
+  - irq
+  - flags
+
+examples:
+  - |
+    #include <zephyr/dt-bindings/interrupt-controller/arm-gic.h>
+
+    gpio_intc: interrupt-controller@ffd0f080 {
+      compatible = "amlogic,meson-g12a-gpio-intc";
+      reg = <0x0 0xffd0f080 0x0 0x10>;
+      interrupt-parent = <&gic>;
+      interrupts = <GIC_SPI 64 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+                   <GIC_SPI 65 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+                   <GIC_SPI 66 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+                   <GIC_SPI 67 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+                   <GIC_SPI 68 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+                   <GIC_SPI 69 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+                   <GIC_SPI 70 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>,
+                   <GIC_SPI 71 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+      interrupt-controller;
+      #interrupt-cells = <2>;
+    };

@@ -1,0 +1,10 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config INTC_MESON_GPIO
+	bool "Amlogic Meson GPIO interrupt controller driver"
+	default y
+	depends on DT_HAS_AMLOGIC_MESON_G12A_GPIO_INTC_ENABLED
+	depends on GPIO && GIC && ARCH_HAS_IRQ_PENDING_OPS
+	help
+	  Enable the GPIO interrupt controller on Amlogic Meson G12A and G12B SoCs.
