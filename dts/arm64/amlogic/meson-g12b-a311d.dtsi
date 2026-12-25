@@ -76,6 +76,12 @@
 		clock-frequency = <DT_FREQ_M(24)>;
 	};
 
+	xtal: xtal-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <DT_FREQ_M(24)>;
+	};
+
 	soc {
 		ranges;
 		#address-cells = <2>;
@@ -101,12 +107,28 @@
 			status = "disabled";
 		};
 
+		pwm_ao_cd: pwm@ff802000 {
+			compatible = "amlogic,meson-g12-pwm-v2";
+			reg = <0x0 0xff802000 0x0 0x20>;
+			clocks = <&xtal>;
+			#pwm-cells = <3>;
+			status = "disabled";
+		};
+
 		uart_ao: serial@ff803000 {
 			compatible = "amlogic,meson-g12a-uart";
 			reg = <0x0 0xff803000 0x0 0x18>;
 			interrupts = <GIC_SPI 193 IRQ_TYPE_EDGE IRQ_DEFAULT_PRIORITY>;
 			clock-frequency = <DT_FREQ_M(24)>;
 			current-speed = <115200>;
+			status = "disabled";
+		};
+
+		pwm_ao_ab: pwm@ff807000 {
+			compatible = "amlogic,meson-g12-pwm-v2";
+			reg = <0x0 0xff807000 0x0 0x20>;
+			clocks = <&xtal>;
+			#pwm-cells = <3>;
 			status = "disabled";
 		};
 
@@ -117,6 +139,30 @@
 			interrupt-controller;
 			#interrupt-cells = <4>;
 			status = "okay";
+		};
+
+		pwm_ef: pwm@ffd19000 {
+			compatible = "amlogic,meson-g12-pwm-v2";
+			reg = <0x0 0xffd19000 0x0 0x20>;
+			clocks = <&xtal>;
+			#pwm-cells = <3>;
+			status = "disabled";
+		};
+
+		pwm_cd: pwm@ffd1a000 {
+			compatible = "amlogic,meson-g12-pwm-v2";
+			reg = <0x0 0xffd1a000 0x0 0x20>;
+			clocks = <&xtal>;
+			#pwm-cells = <3>;
+			status = "disabled";
+		};
+
+		pwm_ab: pwm@ffd1b000 {
+			compatible = "amlogic,meson-g12-pwm-v2";
+			reg = <0x0 0xffd1b000 0x0 0x20>;
+			clocks = <&xtal>;
+			#pwm-cells = <3>;
+			status = "disabled";
 		};
 	};
 };
