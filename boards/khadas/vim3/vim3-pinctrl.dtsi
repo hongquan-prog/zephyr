@@ -9,3 +9,11 @@
 		bias-pull-up;
 	};
 };
+
+&periphs_pinctrl {
+	vim3_mclk_pins: vim3-mclk {
+		group1 {
+			pinmux = <MESON_G12A_MCLK0_A>;
+		};
+	};
+};
