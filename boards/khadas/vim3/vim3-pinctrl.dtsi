@@ -3,6 +3,25 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <zephyr/dt-bindings/pinctrl/amlogic-meson-g12a-pinctrl.h>
+
+&periphs_pinctrl {
+	/omit-if-no-ref/ spi1_cs_pins: spi1-cs {
+		group1 {
+			pinmux = <MESON_G12A_SPI1_SS0>;
+			bias-disable;
+			drive-strength-microamp = <4000>;
+		};
+	};
+};
+
+&spi1_pins {
+	group1 {
+		bias-disable;
+		drive-strength-microamp = <4000>;
+	};
+};
+
 &uart_ao_a_pins {
 	group1 {
 		/* Keep UART TX/RX lines idle high when undriven. */

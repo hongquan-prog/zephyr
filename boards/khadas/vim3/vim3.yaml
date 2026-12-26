@@ -14,4 +14,5 @@ supported:
   - clock_control
   - pinctrl
   - serial
+  - spi
   - uart

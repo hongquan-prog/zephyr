@@ -88,6 +88,13 @@ Zephyr configures the ``uart_ao`` pins, enables the UART bus clock, and uses
 the 24 MHz crystal for baud generation. Boot firmware must leave the crystal
 and parent clocks running.
 
+The second SPICC controller (``spicc1``) routes SPI to the 40-pin GPIO header
+on pins 37 (MOSI), 35 (MISO), 16 (SCLK), and 15 (CS0). These pins share
+functions with ``PWM_F`` and ``UART_C``. The driver supports synchronous
+controller-mode transfers at clock rates up to 10 MHz. Native CS0 supports
+active-low transfers of up to 15 words without chip select hold or delay.
+Use GPIO chip select for longer transfers.
+
 Programming and Debugging
 *************************
 
