@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Amlogic Meson G12A/G12B SPI communication controller.
+
+  The controller has four hardware chip select selections. The number of
+  native chip selects available for use depends on the SoC and board routing.
+
+compatible: "amlogic,meson-g12a-spicc"
+
+include: [spi-controller.yaml, pinctrl-device.yaml]
+
+properties:
+  reg:
+    required: true
+
+  interrupts:
+    required: true
+    description: Level-triggered transfer completion interrupt.
+
+  clocks:
+    required: true
+    min-len: 2
+    max-len: 2
+    description: |
+      Peripheral bus clock ("core") and serial clock source ("pclk").
+      Both clocks reference the same controller with a single "id" cell.
+
+  clock-names:
+    required: true
+    const: [core, pclk]
+
+  num-cs:
+    type: int
+    default: 1
+    min: 0
+    max: 4
+    description: |
+      Number of consecutive native chip selects available for use, starting
+      with CS0. The G12A/G12B pinout exposes CS0, which accounts for the default.
+      Override this value for other routing. If GPIO chip selects are used,
+      leave hardware CS3 unrouted and specify fewer than four native chip
+      selects.
+
+  pinctrl-0:
+    required: true
+    min-len: 1
+
+  pinctrl-names:
+    required: true
+    min-len: 1
+    description: The first entry must be "default".
+
+  overrun-character:
+    default: 0
+    min: 0
+    max: 255
+    description: |
+      Byte transmitted when no TX data is available. Defaults to zero as
+      specified by the SPI NOP buffer behavior.
+
+examples:
+  - |
+    #include <zephyr/dt-bindings/clock/amlogic-meson-g12b-clk.h>
+    #include <zephyr/dt-bindings/interrupt-controller/arm-gic.h>
+
+    spi@ffd15000 {
+      compatible = "amlogic,meson-g12a-spicc";
+      reg = <0x0 0xffd15000 0x0 0x44>;
+      interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+      clocks = <&clkc MESON_G12B_CLK_SPICC1>,
+               <&clkc MESON_G12B_CLK_SPICC1_SCLK>;
+      clock-names = "core", "pclk";
+      num-cs = <1>;
+      #address-cells = <1>;
+      #size-cells = <0>;
+      pinctrl-0 = <&spi1_pins>, <&spi1_cs_pins>;
+      pinctrl-names = "default";
+    };

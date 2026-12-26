@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config SPI_MESON_SPICC
+	bool "Amlogic Meson SPICC driver"
+	default y
+	depends on DT_HAS_AMLOGIC_MESON_G12A_SPICC_ENABLED
+	depends on CLOCK_CONTROL && SYS_CLOCK_EXISTS
+	depends on MULTITHREADING
+	select GPIO
+	select PINCTRL
+	select SPI_HAS_INTERRUPT_DRIVEN
+	help
+	  Enable the Amlogic Meson G12A/G12B SPICC controller driver.
+	  Supports synchronous controller-mode transfers with native or GPIO
+	  chip select.
