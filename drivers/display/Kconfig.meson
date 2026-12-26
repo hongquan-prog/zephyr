@@ -29,3 +29,10 @@ config DISPLAY_MESON_SHELL
 	help
 	  Query hot plug status and display capabilities and select a
 	  supported HDMI mode while the framebuffer client is stopped.
+
+config DISPLAY_MESON_AUDIO
+	bool "Meson HDMI stereo playback"
+	depends on DISPLAY_MESON_NATIVE && AUDIO_CODEC && I2S_MESON
+	help
+	  Route the TDM-B playback stream to the HDMI transmitter and expose
+	  the transmitter as an audio codec.

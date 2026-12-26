@@ -10,6 +10,8 @@
 #include <stdint.h>
 #include <zephyr/sys/device_mmio.h>
 
+#define MESON_AUDIO_TOHDMITX_CTRL0 0x744U
+
 struct meson_hdmi_hw {
 	const struct device *hhi_dev;
 	mm_reg_t hhi;
@@ -18,6 +20,7 @@ struct meson_hdmi_hw {
 	const struct device *clk;
 	mm_reg_t vpu;
 	mm_reg_t tx;
+	mm_reg_t audio;
 	uint8_t owned_gates;
 };
 
@@ -52,6 +55,11 @@ bool meson_hdmi_connected(const struct meson_hdmi_hw *hw);
 int meson_hdmi_read_edid(const struct meson_hdmi_hw *hw, uint8_t block, uint8_t *buf);
 
 void meson_hdmi_vpu_route(const struct meson_hdmi_hw *hw);
+void meson_hdmi_vpu_audio(const struct meson_hdmi_hw *hw, bool enable);
+int meson_hdmi_stream_enable(uint32_t rate, uint8_t bits);
+void meson_hdmi_stream_disable(void);
+int meson_hdmi_audio_start(const struct meson_hdmi_hw *hw, const struct meson_hdmi_mode *mode,
+			   uint32_t rate, uint8_t bits);
 void meson_hdmi_audio_stop(const struct meson_hdmi_hw *hw);
 
 #endif /* ZEPHYR_DRIVERS_DISPLAY_MESON_HDMI_H_ */

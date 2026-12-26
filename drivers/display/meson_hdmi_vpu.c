@@ -286,3 +286,11 @@ void meson_hdmi_vpu_route(const struct meson_hdmi_hw *hw)
 	vpu_write(hw, HDMI_BRIDGE, detached);
 	vpu_write(hw, HDMI_BRIDGE, detached | SOURCE_ENCP);
 }
+
+void meson_hdmi_vpu_audio(const struct meson_hdmi_hw *hw, bool enable)
+{
+	/* Select TDMOUT B for data, LRCLK and BCLK. Capture on the opposite edge. */
+	uint32_t route = BIT(31) | BIT(12) | BIT(8) | BIT(7) | BIT(4);
+
+	sys_write32(enable ? route : 0U, hw->audio + MESON_AUDIO_TOHDMITX_CTRL0);
+}

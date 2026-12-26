@@ -304,7 +304,62 @@ static int video_start(const struct device *dev, const struct meson_hdmi_mode *m
 	return 0;
 }
 
+#ifdef CONFIG_DISPLAY_MESON_AUDIO
+#define HDMI_AUDIO_NODE DT_PHANDLE(TX_NODE, amlogic_audio)
+
+BUILD_ASSERT(DT_REG_SIZE(HDMI_AUDIO_NODE) >= MESON_AUDIO_TOHDMITX_CTRL0 + sizeof(uint32_t),
+	     "Missing HDMI audio route register");
+
+int meson_hdmi_stream_enable(uint32_t rate, uint8_t bits)
+{
+	const struct device *dev = DEVICE_DT_GET(VPU_NODE);
+	struct meson_display_data *data = DEV_DATA(dev);
+	struct meson_hdmi_hw *hw = &data->hw;
+	int ret;
+
+	if (!device_is_ready(dev)) {
+		LOG_ERR_DEVICE_NOT_READY(dev);
+		return -ENODEV;
+	}
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (!data->video) {
+		ret = -EHOSTDOWN;
+	} else if (data->pending) {
+		ret = -EAGAIN;
+	} else if (data->streaming) {
+		ret = -EBUSY;
+	} else {
+		if (hw->audio == 0U) {
+			device_map(&hw->audio, DT_REG_ADDR(HDMI_AUDIO_NODE),
+				   DT_REG_SIZE(HDMI_AUDIO_NODE), K_MEM_CACHE_NONE);
+		}
+		meson_hdmi_vpu_audio(hw, true);
+		ret = meson_hdmi_audio_start(hw, data->mode, rate, bits);
+		if (ret == 0) {
+			data->streaming = true;
+		} else {
+			meson_hdmi_vpu_audio(hw, false);
+		}
+	}
+	k_mutex_unlock(&data->lock);
+	return ret;
+}
+
+void meson_hdmi_stream_disable(void)
+{
+	struct meson_display_data *data = DEV_DATA(DEVICE_DT_GET(VPU_NODE));
+
+	k_mutex_lock(&data->lock, K_FOREVER);
+	if (data->streaming) {
+		meson_hdmi_audio_stop(&data->hw);
+		meson_hdmi_vpu_audio(&data->hw, false);
+		data->streaming = false;
+	}
+	k_mutex_unlock(&data->lock);
+}
 #endif /* CONFIG_DISPLAY_MESON_AUDIO */
+
 static void power_down(struct meson_display_data *data)
 {
 	video_stop(data);

@@ -349,6 +349,81 @@ void meson_hdmi_tx_stop(const struct meson_hdmi_hw *hw)
 	sys_write8(0x7fU, hw->tx + CLOCK_DISABLE);
 }
 
+int meson_hdmi_audio_start(const struct meson_hdmi_hw *hw, const struct meson_hdmi_mode *mode,
+			   uint32_t rate, uint8_t bits)
+{
+	mm_reg_t tx = hw->tx;
+	uint32_t n;
+	uint32_t cts;
+	uint8_t frequency;
+	uint8_t width;
+
+	switch (rate) {
+	case 32000U:
+		n = 4096U;
+		frequency = 0x03U;
+		break;
+	case 44100U:
+		n = 6272U;
+		frequency = 0x00U;
+		break;
+	case 48000U:
+		n = 6144U;
+		frequency = 0x02U;
+		break;
+	default:
+		return -ENOTSUP;
+	}
+
+	if (bits == 16U) {
+		width = 16U;
+	} else if ((bits == 24U) || (bits == 32U)) {
+		/* A 32-bit I2S slot carries the sample in the most significant 24 bits. */
+		width = 24U;
+	} else {
+		return -ENOTSUP;
+	}
+
+	/* The audio bridge provides only BCLK and LRCLK. Use a manual CTS
+	 * computed from the TMDS character rate, even with 1:40 clocking.
+	 */
+	cts = (uint32_t)DIV_ROUND_CLOSEST((uint64_t)mode->pixel_clock * n, 128U * rate);
+	if ((cts == 0U) || (cts > 0xfffffU)) {
+		return -ERANGE;
+	}
+
+	sys_write32(sys_read32(tx + TOP_CLOCKS) | BIT(3), tx + TOP_CLOCKS);
+	sys_write8(CLOCK_VIDEO_ONLY & ~BIT(3), tx + CLOCK_DISABLE);
+	sys_write8(0xf7U, tx + DOMAIN_RESET);
+	sys_write8(BIT(7) | BIT(5), tx + I2S_INPUT);
+	sys_write8(width, tx + I2S_FORMAT);
+	sys_write8(0U, tx + I2S_STREAM);
+
+	/* Commit both counters atomically with the low byte of N. */
+	sys_write8(BIT(7), tx + ACR_N_HIGH);
+	sys_write8(BIT(4) | (cts >> 16), tx + ACR_CTS_HIGH);
+	write_pair(tx + ACR_CTS_LOW, (uint16_t)cts);
+	sys_write8((uint8_t)(n >> 8), tx + ACR_N_MID);
+	sys_write8((uint8_t)n, tx + ACR_N_LOW);
+
+	/* Stereo PCM, layout 0. Only the first pair has valid samples. */
+	sys_write8(0U, tx + FRAME_LAYOUT);
+	sys_write8(0xeeU, tx + FRAME_VALIDITY);
+	sys_write8(0U, tx + FRAME_USER);
+	sys_write8(2U, tx + FRAME_IEC + 3U);
+	sys_write8(1U, tx + FRAME_IEC + 5U);
+	sys_write8(frequency, tx + FRAME_IEC + 7U);
+	sys_write8(((frequency ^ 0xfU) << 4) | ((width == 16U) ? 2U : 0xbU), tx + FRAME_IEC + 8U);
+	sys_write8(0x10U, tx + FRAME_AUDIO_INFO);
+	sys_write8(0U, tx + FRAME_AUDIO_INFO + 1U);
+	sys_write8(0U, tx + FRAME_AUDIO_INFO + 2U);
+	sys_write8(0U, tx + FRAME_AUDIO_INFO + 3U);
+	sys_write8(BIT(5) | BIT(0), tx + I2S_INPUT);
+	sys_write8(VIDEO_AUTO | AUDIO_AUTO, tx + FRAME_AUTO);
+	sys_write8(VIDEO_PACKETS | AUDIO_PACKETS, tx + FRAME_PACKETS);
+	return 0;
+}
+
 void meson_hdmi_audio_stop(const struct meson_hdmi_hw *hw)
 {
 	mm_reg_t tx = hw->tx;
