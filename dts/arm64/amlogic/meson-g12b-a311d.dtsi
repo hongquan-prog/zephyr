@@ -89,6 +89,20 @@
 		#address-cells = <2>;
 		#size-cells = <2>;
 
+		hdmi_tx: hdmi-tx@ff600000 {
+			compatible = "amlogic,meson-g12a-dw-hdmi";
+			reg = <0x0 0xff600000 0x0 0x10000>;
+			clocks = <&clkc MESON_G12B_CLK_HTX_PCLK>,
+				 <&clkc MESON_G12B_CLK_VPU_INTR>;
+			clock-names = "iahb", "venci";
+			resets = <&reset MESON_G12A_RESET_HDMITX_CAPB3>,
+				 <&reset MESON_G12A_RESET_HDMITX_PHY>,
+				 <&reset MESON_G12A_RESET_HDMITX>;
+			reset-names = "apb", "phy", "core";
+			amlogic,audio = <&tdm_b>;
+			status = "disabled";
+		};
+
 		periphs_pinctrl: pinctrl@ff6344e8 {
 			compatible = "amlogic,meson-g12a-periphs-pinctrl";
 			reg = <0x0 0xff6344e8 0x0 0x18>,
@@ -96,6 +110,12 @@
 			      <0x0 0xff6346c0 0x0 0x40>,
 			      <0x0 0xff634740 0x0 0x1c>;
 			reg-names = "pull", "pull_enable", "mux", "ds";
+			status = "disabled";
+		};
+
+		canvas: video-lut@ff638048 {
+			compatible = "amlogic,canvas";
+			reg = <0x0 0xff638048 0x0 0x14>;
 			status = "disabled";
 		};
 
@@ -145,6 +165,15 @@
 			status = "disabled";
 		};
 
+		cec_ao_b: cec@ff800280 {
+			compatible = "amlogic,meson-g12a-ao-cec";
+			reg = <0x0 0xff800280 0x0 0x1c>;
+			interrupts = <GIC_SPI 203 IRQ_TYPE_EDGE IRQ_DEFAULT_PRIORITY>;
+			clocks = <&xtal>;
+			clock-names = "oscin";
+			status = "disabled";
+		};
+
 		uart_ao: serial@ff803000 {
 			compatible = "amlogic,meson-g12a-uart";
 			reg = <0x0 0xff803000 0x0 0x18>;
@@ -152,6 +181,29 @@
 			clocks = <&xtal>, <&ao_clkc MESON_G12B_AO_CLK_UART>, <&xtal>;
 			clock-names = "xtal", "pclk", "baud";
 			current-speed = <115200>;
+			status = "disabled";
+		};
+
+		vpu: vpu@ff900000 {
+			compatible = "amlogic,meson-g12a-vpu";
+			reg = <0x0 0xff900000 0x0 0x100000>;
+			resets = <&reset MESON_G12A_RESET_VIU>,
+				 <&reset MESON_G12A_RESET_VENC>,
+				 <&reset MESON_G12A_RESET_VCBUS>,
+				 <&reset MESON_G12A_RESET_BT656>,
+				 <&reset MESON_G12A_RESET_RDMA>,
+				 <&reset MESON_G12A_RESET_VENCI>,
+				 <&reset MESON_G12A_RESET_VENCP>,
+				 <&reset MESON_G12A_RESET_VDAC>,
+				 <&reset MESON_G12A_RESET_VDI6>,
+				 <&reset MESON_G12A_RESET_VENCL>,
+				 <&reset MESON_G12A_RESET_VID_LOCK>;
+			reset-names = "viu", "venc", "vcbus", "bt656", "rdma", "venci",
+				      "vencp", "vdac", "vdi6", "vencl", "vid_lock";
+			amlogic,canvas = <&canvas>;
+			amlogic,hdmi-tx = <&hdmi_tx>;
+			amlogic,hhi = <&hhi>;
+			amlogic,ao = <&rti>;
 			status = "disabled";
 		};
 
