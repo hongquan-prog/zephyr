@@ -9,6 +9,7 @@
 #include <arm64/armv8-a.dtsi>
 #include <zephyr/dt-bindings/clock/amlogic-meson-g12b-clk.h>
 #include <zephyr/dt-bindings/interrupt-controller/arm-gic.h>
+#include <zephyr/dt-bindings/reset/amlogic-meson-g12a-reset.h>
 
 / {
 	#address-cells = <2>;
@@ -108,6 +109,18 @@
 				clocks = <&xtal>;
 				clock-names = "xtal";
 			};
+		};
+
+		tdm_b: i2s@ff642000 {
+			compatible = "amlogic,g12b-tdm-b";
+			reg = <0x0 0xff642000 0x0 0x2000>;
+			interrupts = <GIC_SPI 148 IRQ_TYPE_EDGE IRQ_DEFAULT_PRIORITY>,
+				     <GIC_SPI 152 IRQ_TYPE_EDGE IRQ_DEFAULT_PRIORITY>;
+			interrupt-names = "rx", "tx";
+			clocks = <&clkc MESON_G12B_CLK_AUDIO>, <&clkc MESON_G12B_CLK_MPLL0>;
+			clock-names = "pclk", "mpll";
+			resets = <&reset MESON_G12A_RESET_AUDIO>;
+			status = "disabled";
 		};
 
 		rti: system-controller@ff800000 {
