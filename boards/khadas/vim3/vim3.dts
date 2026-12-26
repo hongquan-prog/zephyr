@@ -15,6 +15,11 @@
 	compatible = "khadas,vim3", "amlogic,a311d";
 	model = "Khadas VIM3 Basic";
 
+	aliases {
+		i2s-rxtx0 = &tdm_b;
+		i2s-tx0 = &tdm_b;
+	};
+
 	chosen {
 		zephyr,sram = &sram0;
 		zephyr,console = &uart_ao;
@@ -57,6 +62,16 @@
 };
 
 &ao_pinctrl {
+	status = "okay";
+};
+
+&periphs_pinctrl {
+	status = "okay";
+};
+
+i2s_rxtx0: &tdm_b {
+	pinctrl-0 = <&tdm_b_clk_pins &tdm_b_dout0_din1_pins &vim3_mclk_pins>;
+	pinctrl-names = "default";
 	status = "okay";
 };
 
