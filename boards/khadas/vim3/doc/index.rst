@@ -88,6 +88,13 @@ Zephyr configures the ``uart_ao`` pins, enables the UART bus clock, and uses
 the 24 MHz crystal for baud generation. Boot firmware must leave the crystal
 and parent clocks running.
 
+The 40-pin GPIO header exposes two I2C buses at 100 kHz. On VIM3 V1.5, both
+buses have external 2 kOhm pull-ups to 3.3 V. ``i2c3`` uses pins 22
+(``I2C_M3_SCL``) and 23 (``I2C_M3_SDA``), and ``i2c_ao`` uses pins 25
+(``I2C_AO_SCL``) and 26 (``I2C_AO_SDA``). The KXTJ3-1057 accelerometer
+(``0x0e``), power management MCU (``0x18``), TCA6408 GPIO expander (``0x20``),
+and RTC (``0x51``) share ``i2c_ao``.
+
 Programming and Debugging
 *************************
 
