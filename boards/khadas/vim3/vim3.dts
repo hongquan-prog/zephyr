@@ -23,7 +23,19 @@
 	chosen {
 		zephyr,sram = &sram0;
 		zephyr,console = &uart_ao;
+		zephyr,display = &vpu;
 		zephyr,shell-uart = &uart_ao;
+	};
+
+	reserved-memory {
+		ranges;
+		#address-cells = <2>;
+		#size-cells = <2>;
+
+		hdmi_fb: framebuffer@c000000 {
+			reg = <0x0 0x0c000000 0x0 DT_SIZE_M(32)>;
+			no-map;
+		};
 	};
 
 	/* The on-demand policy checks load thresholds in descending order. */
@@ -59,6 +71,16 @@
 		reg = <0x0 0x08000000 0x0 DT_SIZE_M(64)>;
 		device_type = "memory";
 	};
+};
+
+&hdmi_tx {
+	pinctrl-0 = <&vim3_hpd_pins &hdmitx_ddc_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&canvas {
+	status = "okay";
 };
 
 &ao_pinctrl {
@@ -97,6 +119,19 @@ i2s_rxtx0: &tdm_b {
 
 &uart_ao {
 	pinctrl-0 = <&uart_ao_a_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&vpu {
+	memory-region = <&hdmi_fb>;
+	width = <1920>;
+	height = <1080>;
+	status = "okay";
+};
+
+&cec_ao_b {
+	pinctrl-0 = <&vim3_cec_pins>;
 	pinctrl-names = "default";
 	status = "okay";
 };

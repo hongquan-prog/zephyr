@@ -11,9 +11,23 @@
 };
 
 &periphs_pinctrl {
+	vim3_hpd_pins: vim3-hpd {
+		group1 {
+			pinmux = <MESON_G12A_HDMITX_HPD_IN>;
+			bias-disable;
+		};
+	};
+
 	vim3_mclk_pins: vim3-mclk {
 		group1 {
 			pinmux = <MESON_G12A_MCLK0_A>;
+		};
+	};
+
+	vim3_cec_pins: vim3-cec {
+		group1 {
+			pinmux = <MESON_G12A_CEC_AO_B_H>;
+			bias-disable;
 		};
 	};
 };

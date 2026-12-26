@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_VIM3 && DISPLAY_MESON
+
+# Allow for the VPU, canvas and framebuffer mappings alongside the display buffers.
+configdefault MAX_XLAT_TABLES
+	default 16 if !USERSPACE
+
+choice LV_Z_COLOR_FORMAT
+	default LV_Z_COLOR_FORMAT_ARGB8888
+endchoice
+
+endif # BOARD_VIM3 && DISPLAY_MESON
