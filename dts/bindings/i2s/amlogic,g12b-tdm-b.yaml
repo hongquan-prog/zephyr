@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+title: Amlogic Meson G12B TDM-B audio controller
+
+description: |
+  Integrated audio path from FRDDR A to TDMOUT B lane 0 and from TDMIN B
+  lane 1 to TODDR A. The controller owns the audio register bank including
+  the DDR arbiter and the master B clock generator. MCLK pad 0 and frame
+  and bit clock pads 1 carry the clocks to the external converter.
+
+compatible: "amlogic,g12b-tdm-b"
+
+include: [i2s-controller.yaml, pinctrl-device.yaml, reset-device.yaml]
+
+properties:
+  reg:
+    required: true
+
+  interrupts:
+    required: true
+
+  interrupt-names:
+    required: true
+    const: [rx, tx]
+
+  clocks:
+    required: true
+    min-len: 2
+    max-len: 2
+    description: Audio bus gate and dedicated MPLL0 on the HHI clock controller.
+
+  clock-names:
+    required: true
+    const: [pclk, mpll]
+
+  resets:
+    required: true
+    min-len: 1
+    max-len: 1
+
+  pinctrl-0:
+    required: true
+
+  pinctrl-names:
+    required: true

@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+config I2S_MESON
+	bool "Amlogic Meson G12B TDM-B controller"
+	default y
+	depends on DT_HAS_AMLOGIC_G12B_TDM_B_ENABLED
+	depends on CLOCK_CONTROL_MESON && ARCH_HAS_NOCACHE_MEMORY_SUPPORT
+	depends on MULTITHREADING && SYS_CLOCK_EXISTS
+	select NOCACHE_MEMORY
+	select EVENTS
+	select PINCTRL
+	select RESET
+	help
+	  Drive TDM-B in controller mode with the integrated FRDDR and
+	  TODDR engines for playback and capture.
+
+config I2S_MESON_MAX_BLOCK_SIZE
+	int "Maximum audio block size in bytes"
+	depends on I2S_MESON
+	range 128 65536
+	default 4096
+	help
+	  Reserve two uncached DMA periods of this size per direction.
