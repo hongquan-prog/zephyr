@@ -16,7 +16,7 @@
 /**
  * @defgroup i2s_interface I2S
  * @since 1.9
- * @version 2.1.0
+ * @version 2.2.0
  * @ingroup io_interfaces
  * @brief Interfaces for Inter-IC Sound (I2S) controllers.
  *
@@ -371,6 +371,25 @@ __subsystem struct i2s_driver_api {
 	 * See i2s_get_state() for arguments description.
 	 */
 	enum i2s_state (*get_state)(const struct device *dev, enum i2s_dir dir);
+	/**
+	 * @driver_ops_optional Acquire a block and its owning slab for buffered I/O.
+	 *
+	 * Drivers supporting concurrent reconfiguration can capture the RX slab
+	 * when dequeuing a block or the TX allocation parameters under their lock.
+	 * The driver must reject a subsequent write from an obsolete slab.
+	 *
+	 * If the driver omits this callback, callers must serialize buffered
+	 * I/O with stream reconfiguration.
+	 *
+	 * @param dev I2S controller.
+	 * @param dir RX to dequeue or TX to allocate.
+	 * @param[out] block Receives the memory block.
+	 * @param[in,out] size Bytes requested for TX or bytes received for RX.
+	 * @param[out] slab Receives the slab to use when releasing @p block.
+	 * @return Zero on success or a negative error code on failure.
+	 */
+	int (*buf_get)(const struct device *dev, enum i2s_dir dir, void **block, size_t *size,
+		       struct k_mem_slab **slab);
 };
 
 /** @} */
