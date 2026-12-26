@@ -150,6 +150,32 @@
 			#interrupt-cells = <4>;
 			status = "okay";
 		};
+
+		spicc0: spi@ffd13000 {
+			compatible = "amlogic,meson-g12a-spicc";
+			reg = <0x0 0xffd13000 0x0 0x44>;
+			interrupts = <GIC_SPI 81 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+			clocks = <&clkc MESON_G12B_CLK_SPICC0>,
+				 <&clkc MESON_G12B_CLK_SPICC0_SCLK>;
+			clock-names = "core", "pclk";
+			num-cs = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
+
+		spicc1: spi@ffd15000 {
+			compatible = "amlogic,meson-g12a-spicc";
+			reg = <0x0 0xffd15000 0x0 0x44>;
+			interrupts = <GIC_SPI 90 IRQ_TYPE_LEVEL IRQ_DEFAULT_PRIORITY>;
+			clocks = <&clkc MESON_G12B_CLK_SPICC1>,
+				 <&clkc MESON_G12B_CLK_SPICC1_SCLK>;
+			clock-names = "core", "pclk";
+			num-cs = <1>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "disabled";
+		};
 	};
 };
 
