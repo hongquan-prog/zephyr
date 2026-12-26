@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+title: Amlogic Meson G12A/G12B HDMI transmitter
+
+description: |
+  The DesignWare HDMI core and the SoC wrapper share a register window.
+  The VPU supplies the encoder output and the video clocks.
+
+compatible: "amlogic,meson-g12a-dw-hdmi"
+
+include: [base.yaml, pinctrl-device.yaml, reset-device.yaml]
+
+properties:
+  reg:
+    required: true
+    description: HDMI core and wrapper registers.
+
+  clocks:
+    required: true
+    min-len: 2
+    max-len: 2
+
+  clock-names:
+    required: true
+    const: [iahb, venci]
+
+  resets:
+    required: true
+    min-len: 3
+    max-len: 3
+
+  reset-names:
+    required: true
+    const: [apb, phy, core]
+
+  pinctrl-0:
+    required: true
+
+  pinctrl-names:
+    required: true
+
+  amlogic,audio:
+    type: phandle
+    target-compatibles: ["amlogic,g12b-tdm-b"]
+    description: TDM-B source for the stereo HDMI audio input.

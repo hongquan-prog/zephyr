@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+title: Amlogic Meson G12A/G12B video processing unit
+
+description: |
+  The OSD1 plane reads pixels from a canvas in DRAM. The panel dimensions
+  select the initial output mode. The framebuffer region determines the
+  capacity available for alternative modes.
+
+compatible: "amlogic,meson-g12a-vpu"
+
+include: [display-controller.yaml, reset-device.yaml]
+
+properties:
+  reg:
+    required: true
+    description: VPU registers including the video input unit and HDMI routing.
+
+  amlogic,canvas:
+    type: phandle
+    required: true
+    target-compatibles: ["amlogic,canvas"]
+    description: Canvas table used by the video processing unit.
+
+  memory-region:
+    type: phandle
+    required: true
+    description: |
+      Reserved, no-map DRAM region for the linear framebuffer. The base
+      address and stride must be 32-byte aligned and below 4 GiB.
+
+  width:
+    min: 1
+    max: 3840
+    description: Initial display width in pixels.
+
+  height:
+    min: 1
+    max: 2160
+    description: Initial display height in pixels.
+
+  amlogic,hdmi-tx:
+    type: phandle
+    target-compatibles: ["amlogic,meson-g12a-dw-hdmi"]
+    description: HDMI transmitter connected to the progressive encoder.
+
+  amlogic,hhi:
+    type: phandle
+    target-compatibles: ["syscon"]
+    description: Clock, video memory power and HDMI PHY registers.
+
+  amlogic,ao:
+    type: phandle
+    target-compatibles: ["syscon"]
+    description: Always-on power and isolation registers.
+
+  resets:
+    min-len: 11
+    max-len: 11
+
+  reset-names:
+    const: [viu, venc, vcbus, bt656, rdma, venci, vencp, vdac, vdi6, vencl, vid_lock]

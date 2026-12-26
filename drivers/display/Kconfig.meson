@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config DISPLAY_MESON
+	bool "Amlogic Meson G12A/G12B HDMI framebuffer driver"
+	default y
+	depends on DT_HAS_AMLOGIC_MESON_G12A_VPU_ENABLED
+	depends on ARM64 && ARM_MMU && MULTITHREADING
+	select DISPLAY_FRAMEBUFFER
+	help
+	  Use a dedicated linear framebuffer for the first on-screen
+	  display plane of the Meson HDMI output.
+
+config DISPLAY_MESON_NATIVE
+	bool "Initialize the HDMI output"
+	default y
+	depends on DISPLAY_MESON && SYS_CLOCK_EXISTS && DT_HAS_AMLOGIC_MESON_G12A_DW_HDMI_ENABLED
+	select SYSCON
+	select CLOCK_CONTROL
+	select PINCTRL
+	select RESET
+	help
+	  Power the video pipeline and program the encoder, PLL and HDMI
+	  transmitter. Disable this to keep a mode established by firmware.
+
+config DISPLAY_MESON_SHELL
+	bool "Meson HDMI shell commands"
+	depends on DISPLAY_MESON_NATIVE && SHELL
+	help
+	  Query hot plug status and display capabilities and select a
+	  supported HDMI mode while the framebuffer client is stopped.

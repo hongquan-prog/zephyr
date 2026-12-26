@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+description: Amlogic canvas lookup table for video buffer addresses and layouts
+
+compatible: "amlogic,canvas"
+
+include: base.yaml
+
+properties:
+  reg:
+    required: true
+    description: Canvas data, command and readback registers.
