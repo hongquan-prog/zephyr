@@ -23,6 +23,16 @@ config DISPLAY_MESON_NATIVE
 	  Power the video pipeline and program the encoder, PLL and HDMI
 	  transmitter. Disable this to keep a mode established by firmware.
 
+config DISPLAY_MESON_CEC
+	bool "Meson always-on HDMI CEC shell commands"
+	depends on DT_HAS_AMLOGIC_MESON_G12A_AO_CEC_ENABLED && SHELL
+	depends on MULTITHREADING && SYS_CLOCK_EXISTS
+	select PINCTRL
+	help
+	  Enable diagnostic commands to select a logical address and exchange
+	  raw HDMI CEC frames through the always-on CEC-B controller. This
+	  controller operates independently of the HDMI video transmitter.
+
 config DISPLAY_MESON_SHELL
 	bool "Meson HDMI shell commands"
 	depends on DISPLAY_MESON_NATIVE && SHELL

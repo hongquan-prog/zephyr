@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Copyright The Zephyr Project Contributors
+# SPDX-License-Identifier: Apache-2.0
+
+title: Amlogic Meson G12A always-on HDMI CEC-B controller
+
+description: |
+  The always-on HDMI Consumer Electronics Control (CEC) controller has
+  an internal dual divider driven by the 24 MHz crystal. It can exchange
+  CEC traffic independently of video output.
+
+compatible: "amlogic,meson-g12a-ao-cec"
+
+include: [base.yaml, pinctrl-device.yaml]
+
+properties:
+  reg:
+    required: true
+
+  interrupts:
+    required: true
+
+  clocks:
+    required: true
+    min-len: 1
+    max-len: 1
+
+  clock-names:
+    required: true
+    const: [oscin]
+
+  pinctrl-0:
+    required: true
+
+  pinctrl-names:
+    required: true
