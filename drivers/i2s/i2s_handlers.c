@@ -6,8 +6,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/internal/syscall_handler.h>
-#include <zephyr/drivers/i2s.h>
-
+#include "i2s_common.h"
 
 static inline int z_vrfy_i2s_configure(const struct device *dev,
 				       enum i2s_dir dir,
@@ -63,26 +62,20 @@ out:
 static inline int z_vrfy_i2s_buf_read(const struct device *dev,
 				      void *buf, size_t *size)
 {
+	struct k_mem_slab *slab;
 	void *mem_block;
 	size_t data_size;
 	int ret;
 
 	K_OOPS(K_SYSCALL_DRIVER_I2S(dev, read));
 
-	ret = i2s_read(dev, &mem_block, &data_size);
-
-	if (!ret) {
-		const struct i2s_config *rx_cfg;
+	ret = i2s_buf_get(dev, I2S_DIR_RX, &mem_block, &data_size, &slab);
+	if (ret == 0) {
 		int copy_success;
-
-		/* Presumed to be configured otherwise the i2s_read() call
-		 * would have failed.
-		 */
-		rx_cfg = i2s_config_get(dev, I2S_DIR_RX);
 
 		copy_success = k_usermode_to_copy(buf, mem_block, data_size);
 
-		k_mem_slab_free(rx_cfg->mem_slab, mem_block);
+		k_mem_slab_free(slab, mem_block);
 		K_OOPS(copy_success);
 		K_OOPS(k_usermode_to_copy((void *)size, &data_size,
 				      sizeof(data_size)));
@@ -96,34 +89,24 @@ static inline int z_vrfy_i2s_buf_write(const struct device *dev,
 				       void *buf, size_t size)
 {
 	int ret;
-	const struct i2s_config *tx_cfg;
+	struct k_mem_slab *slab;
 	void *mem_block;
 
 	K_OOPS(K_SYSCALL_DRIVER_I2S(dev, write));
-	tx_cfg = i2s_config_get(dev, I2S_DIR_TX);
-	if (!tx_cfg) {
-		return -EIO;
-	}
-
-	if (size > tx_cfg->block_size) {
-		return -EINVAL;
-	}
-
-	ret = k_mem_slab_alloc(tx_cfg->mem_slab, &mem_block,
-			       SYS_TIMEOUT_MS(tx_cfg->timeout));
-	if (ret < 0) {
+	ret = i2s_buf_get(dev, I2S_DIR_TX, &mem_block, &size, &slab);
+	if (ret != 0) {
 		return ret;
 	}
 
 	ret = k_usermode_from_copy(mem_block, buf, size);
-	if (ret) {
-		k_mem_slab_free(tx_cfg->mem_slab, mem_block);
+	if (ret != 0) {
+		k_mem_slab_free(slab, mem_block);
 		K_OOPS(ret);
 	}
 
 	ret = i2s_write(dev, mem_block, size);
 	if (ret != 0) {
-		k_mem_slab_free(tx_cfg->mem_slab, mem_block);
+		k_mem_slab_free(slab, mem_block);
 	}
 
 	return ret;

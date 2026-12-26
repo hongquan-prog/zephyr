@@ -30,7 +30,36 @@ static enum i2s_state test_i2s_get_state(const struct device *dev, enum i2s_dir 
 	}
 }
 
+static struct i2s_config tx_cfg;
+
+static const struct i2s_config *test_config_get(const struct device *dev, enum i2s_dir dir)
+{
+	K_MEM_SLAB_DEFINE_STATIC(tx_slab, 16, 1, 8);
+
+	ARG_UNUSED(dev);
+	ARG_UNUSED(dir);
+
+	tx_cfg.mem_slab = &tx_slab;
+	tx_cfg.block_size = tx_slab.info.block_size;
+	return &tx_cfg;
+}
+
+static int test_write(const struct device *dev, void *block, size_t size)
+{
+	K_MEM_SLAB_DEFINE_STATIC(next_slab, 16, 1, 8);
+
+	ARG_UNUSED(dev);
+	ARG_UNUSED(block);
+	ARG_UNUSED(size);
+
+	/* Simulate a stream reconfigured while the queue was full. */
+	tx_cfg.mem_slab = &next_slab;
+	return -EIO;
+}
+
 static DEVICE_API(i2s, test_i2s_api) = {
+	.config_get = test_config_get,
+	.write = test_write,
 	.get_state = test_i2s_get_state,
 };
 
@@ -45,6 +74,16 @@ DEVICE_DEFINE(test_i2s_no_state, "test_i2s_no_state", NULL, NULL, NULL, NULL, PO
 	      CONFIG_KERNEL_INIT_PRIORITY_DEVICE, &test_i2s_no_state_api);
 DEVICE_DEFINE(test_i2s_no_access, "test_i2s_no_access", NULL, NULL, NULL, NULL, POST_KERNEL,
 	      CONFIG_KERNEL_INIT_PRIORITY_DEVICE, &test_i2s_api);
+
+ZTEST_USER(i2s_userspace, test_failed_write_releases_original_block)
+{
+	uint8_t buf[16] = {0};
+
+	/* The second allocation needs the only block released by the first write. */
+	for (int i = 0; i < 2; i++) {
+		zassert_equal(i2s_buf_write(DEVICE_GET(test_i2s), buf, sizeof(buf)), -EIO);
+	}
+}
 
 ZTEST_USER(i2s_userspace, test_get_state_dispatch)
 {
