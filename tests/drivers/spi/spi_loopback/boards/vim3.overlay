@@ -1,0 +1,34 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/* Connect header pin 37 (MOSI) to pin 35 (MISO). */
+/ {
+	spi_cs_gpio: gpio-emul {
+		compatible = "zephyr,gpio-emul";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <2>;
+	};
+};
+
+&spicc1 {
+	cs-gpios = <&spi_cs_gpio 0 GPIO_ACTIVE_LOW>,
+		   <&spi_cs_gpio 1 GPIO_ACTIVE_LOW>;
+	overrun-character = <0xff>;
+
+	slow@0 {
+		compatible = "test-spi-loopback-slow";
+		reg = <0>;
+		spi-max-frequency = <500000>;
+	};
+
+	fast@1 {
+		compatible = "test-spi-loopback-fast";
+		reg = <1>;
+		spi-max-frequency = <10000000>;
+	};
+};

@@ -10,6 +10,15 @@ tests:
     tags: spi_cdns
     extra_args: "CONFIG_SPI=y"
 
+  drivers.spi.build.meson_spicc:
+    platform_allow:
+      - vim3
+    integration_platforms:
+      - vim3
+    extra_configs:
+      - CONFIG_GPIO_EMUL=y
+      - CONFIG_SPI_RTIO=y
+
   drivers.spi.build.virtio:
     platform_allow:
       - qemu_cortex_a53

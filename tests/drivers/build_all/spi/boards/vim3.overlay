@@ -1,0 +1,37 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/ {
+	spi_cs_gpio: gpio-emul {
+		compatible = "zephyr,gpio-emul";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <2>;
+	};
+};
+
+&spicc0 {
+	pinctrl-0 = <&spi0_x_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&spicc1 {
+	cs-gpios = <0>, <&spi_cs_gpio 0 GPIO_ACTIVE_LOW>;
+
+	device@0 {
+		compatible = "vnd,spi-device";
+		reg = <0>;
+		spi-max-frequency = <10000000>;
+	};
+
+	device@1 {
+		compatible = "vnd,spi-device";
+		reg = <1>;
+		spi-max-frequency = <10000000>;
+	};
+};

@@ -66,8 +66,10 @@ tests:
       - esp8684_devkitm
       - pic32cm_jh01_cpro
       - pic32ck_gc01_cult
+      - vim3
     integration_platforms:
       - robokit1
+      - vim3
   drivers.spi.mcux_dspi_dma.loopback:
     extra_args:
       - EXTRA_CONF_FILE="overlay-mcux-dspi-dma.conf"
