@@ -17,6 +17,8 @@
 #define CRYPTO_DEV_COMPAT espressif_esp32_aes
 #elif CONFIG_CRYPTO_MCHP_AES_G1
 #define CRYPTO_DEV_COMPAT microchip_aes_g1
+#elif DT_HAS_COMPAT_STATUS_OKAY(amlogic_g12a_crypto)
+#define CRYPTO_DEV_COMPAT amlogic_g12a_crypto
 #elif DT_HAS_COMPAT_STATUS_OKAY(sifli_sf32lb_crypto)
 #define CRYPTO_DEV_COMPAT sifli_sf32lb_crypto
 #elif DT_HAS_COMPAT_STATUS_OKAY(st_stm32_aes)
