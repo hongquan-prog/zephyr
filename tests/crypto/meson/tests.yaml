@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  platform_allow: vim3
+  tags: crypto
+
+tests:
+  crypto.meson: {}
+  crypto.meson.aes_only:
+    extra_configs:
+      - CONFIG_CRYPTO_MESON_SHA=n
+  crypto.meson.sha_only:
+    extra_configs:
+      - CONFIG_CRYPTO_MESON_AES=n
+  crypto.meson.single_session:
+    extra_configs:
+      - CONFIG_CRYPTO_MESON_HASH_SESSIONS=1
