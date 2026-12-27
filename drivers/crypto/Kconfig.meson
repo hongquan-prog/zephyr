@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+config CRYPTO_MESON
+	bool "Amlogic Meson G12A crypto driver"
+	depends on DT_HAS_AMLOGIC_G12A_CRYPTO_ENABLED
+	depends on CLOCK_CONTROL
+	depends on MULTITHREADING && SYS_CLOCK_EXISTS
+	depends on !USERSPACE || DCACHE
+	depends on !DCACHE || CACHE_MANAGEMENT
+	default y
+	help
+	  Enable the synchronous Meson crypto driver. Cipher requests and complete
+	  hash messages are limited to 4096 bytes.
+	  User mode requires DCACHE because ARM64 maps the uncached
+	  section with user read/write access.
+	  A DMA timeout requires a system reset before the buffers can be
+	  reused safely.
+
+if CRYPTO_MESON
+
+config CRYPTO_MESON_AES
+	bool "AES support"
+	default y
+	help
+	  Enable AES-128 and AES-256 in ECB and CBC modes and AES-128 in
+	  CTR mode with a 32-bit counter.
+
+config CRYPTO_MESON_SHA
+	bool "SHA-224 and SHA-256 support"
+	default y
+
+config CRYPTO_MESON_COMMON
+	bool
+	default y if CRYPTO_MESON_AES || CRYPTO_MESON_SHA
+	select NOCACHE_MEMORY if !DCACHE && ARCH_HAS_NOCACHE_MEMORY_SUPPORT
+
+config CRYPTO_MESON_HASH_SESSIONS
+	int "Maximum concurrent hash sessions per device"
+	depends on CRYPTO_MESON_SHA
+	range 1 8
+	default 2
+	help
+	  Each session reserves a 4096-byte buffer for multipart input.
+	  All sessions on a device share its DMA engine.
+
+endif # CRYPTO_MESON
