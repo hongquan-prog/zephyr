@@ -100,6 +100,14 @@
 			};
 		};
 
+		crypto: crypto@ff63e000 {
+			compatible = "amlogic,g12a-crypto";
+			reg = <0x0 0xff63e000 0x0 0x48>;
+			interrupts = <GIC_SPI 180 IRQ_TYPE_EDGE IRQ_DEFAULT_PRIORITY>;
+			clocks = <&clkc MESON_G12B_CLK81>;
+			status = "disabled";
+		};
+
 		rti: system-controller@ff800000 {
 			compatible = "syscon";
 			reg = <0x0 0xff800000 0x0 0x100>;
