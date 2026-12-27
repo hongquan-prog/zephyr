@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Process Mission
+# SPDX-License-Identifier: Apache-2.0
+
+if BOARD_VIM3
+
+configdefault CACHE_MANAGEMENT
+	default y if CRYPTO && DT_HAS_AMLOGIC_G12A_CRYPTO_ENABLED && DCACHE
+
+endif # BOARD_VIM3

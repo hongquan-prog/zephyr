@@ -55,6 +55,10 @@
 	};
 };
 
+&crypto {
+	status = "okay";
+};
+
 &uart_ao {
 	status = "okay";
 };
